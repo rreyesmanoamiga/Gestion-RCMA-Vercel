@@ -534,8 +534,9 @@ async function avisosPC(db: any, prueba: boolean) {
   }
 
   const mandar = prueba || nuevos.length > 0 || (esLunes && atrasados.length > 0);
+  const resumenAtrasados = resumenMesesColegios(atrasados);
   if (mandar) {
-    const asunto = `${prueba ? '[PRUEBA] ' : ''}Reportes de Protección Civil · ${nuevos.length ? `${nuevos.length} listo${nuevos.length === 1 ? '' : 's'} para firmar` : `${atrasados.length} mes${atrasados.length === 1 ? '' : 'es'} sin completar`}`;
+    const asunto = `${prueba ? '[PRUEBA] ' : ''}Reportes de Protección Civil · ${nuevos.length ? `${nuevos.length} listo${nuevos.length === 1 ? '' : 's'} para firmar` : `${resumenAtrasados} sin completar`}`;
     try {
       await enviarCorreo([ADMIN_EMAIL], [], asunto, htmlAvisoPC(nuevos, atrasados, hoyMx));
     } catch (e) {
@@ -547,6 +548,13 @@ async function avisosPC(db: any, prueba: boolean) {
     }
   }
   return { ok: true, revisados: filas.length, nuevos: nuevos.length, atrasados: atrasados.length, correo: mandar };
+}
+
+/** "3 meses en 20 colegios": meses distintos (no la suma colegio × mes) */
+function resumenMesesColegios(lista: { periodo: string; colegio: string }[]): string {
+  const meses = new Set(lista.map(r => r.periodo)).size;
+  const colegios = new Set(lista.map(r => r.colegio)).size;
+  return `${meses} mes${meses === 1 ? '' : 'es'} en ${colegios} colegio${colegios === 1 ? '' : 's'}`;
 }
 
 function htmlAvisoPC(nuevos: any[], atrasados: any[], hoyMx: string): string {
@@ -564,7 +572,7 @@ function htmlAvisoPC(nuevos: any[], atrasados: any[], hoyMx: string): string {
       <td style="padding:8px 10px;border-bottom:1px solid #e2e8f0;font-size:12px;color:#334155;">${ms.sort((a: any, b: any) => a.periodo.localeCompare(b.periodo)).map((r: any) => `${MESES[Number(r.periodo.slice(5)) - 1].slice(0, 3)} ${r.periodo.slice(2, 4)}: <b style="color:#dc2626;">${r.avance} %</b>`).join(' &nbsp;·&nbsp; ')}</td></tr>`).join('');
   const tablaAtrasados = atrasados.length ? `
 <tr><td style="padding:6px 36px 14px;">
-  <p style="margin:0 0 6px;font-size:12px;font-weight:bold;color:#dc2626;text-transform:uppercase;">Atrasados (${atrasados.length} mes${atrasados.length === 1 ? '' : 'es'} en ${porColegio.size} colegio${porColegio.size === 1 ? '' : 's'})</p>
+  <p style="margin:0 0 6px;font-size:12px;font-weight:bold;color:#dc2626;text-transform:uppercase;">Atrasados (${resumenMesesColegios(atrasados)})</p>
   <table width="100%" cellpadding="0" cellspacing="0" style="border:1px solid #e2e8f0;border-radius:8px;border-collapse:separate;">
     <tr style="background:#f8fafc;"><td style="padding:7px 10px;font-size:11px;color:#64748b;font-weight:bold;">COLEGIO</td><td style="padding:7px 10px;font-size:11px;color:#64748b;font-weight:bold;">MESES SIN COMPLETAR · AVANCE</td></tr>
     ${filasAtrasados}
