@@ -236,10 +236,8 @@ export default function Sidebar({ isOpen, onToggle }) {
   // MÓDULO: CUMPLIMIENTO Y PROTECCIÓN CIVIL (solo perfil de coordinación)
   // ---------------------------------------------------------------------
   const cControlNormativo = [
-    { to: '/cumplimiento/panel-general', icon: ShieldCheck, label: 'Panel General de Cumplimiento' },
-    { to: '/cumplimiento/documentos',    icon: FileText,    label: 'Validación de Vigencias' },
+    { to: '/cumplimiento/vigencias', icon: ShieldCheck, label: 'Vigencias de Cumplimiento' },
     ...(isAdmin || can('editar_cumplimiento') ? [{ to: '/cumplimiento/catalogo', icon: Layers, label: 'Catálogo de Cumplimiento' }] : []),
-    ...(verExpedienteColegios ? [{ to: '/cumplimiento/mis-documentos', icon: FolderOpen, label: isAdmin ? 'Expediente por Colegio' : 'Mis Documentos' }] : []),
   ];
   const cGestionPC = [
     { to: '/cumplimiento/alertas', icon: ShieldAlert, label: 'Inspecciones y Alertas Críticas' },
@@ -490,9 +488,9 @@ export default function Sidebar({ isOpen, onToggle }) {
                 </Link>
               )}
               {puedeSubirCumplimiento && !puedeVerCumplimiento && (
-                <Link to="/cumplimiento/mis-documentos" onClick={handleNavClick} className={navLinkClass('/cumplimiento/mis-documentos')}>
+                <Link to="/cumplimiento/vigencias" onClick={handleNavClick} className={navLinkClass('/cumplimiento/vigencias')}>
                   <FolderOpen className="w-[18px] h-[18px]" />
-                  Documentos de Cumplimiento
+                  Vigencias de Cumplimiento
                 </Link>
               )}
 

@@ -214,6 +214,8 @@ serve(async (req) => {
     const { data: docs, error } = await db.from('compliance_documentos')
       .select('id, colegio, tipo_documento, materia, estado, vigente_hasta, recordatorio_90_at, recordatorio_30_at, recordatorio_7_at')
       .eq('activo', true)
+      // Solo lo que hoy está vigente según el compliance (lo no vigente no "está por vencer")
+      .in('vigente', ['Si', 'Por expirar'])
       .not('vigente_hasta', 'is', null)
       .gte('vigente_hasta', hoyISO)
       .lte('vigente_hasta', en90.toISOString().slice(0, 10));

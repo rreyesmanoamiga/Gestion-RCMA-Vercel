@@ -47,10 +47,8 @@ import UserManagement from '@/pages/UserManagement';
 import Accesos from '@/pages/Accesos';
 import Auditoria from '@/pages/Auditoria';
 import CumplimientoDashboard from '@/pages/CumplimientoDashboard';
-import CumplimientoPanelGeneral from '@/pages/CumplimientoPanelGeneral';
-import CumplimientoDocumentos from '@/pages/CumplimientoDocumentos';
+import CumplimientoVigencias from '@/pages/CumplimientoVigencias';
 import CumplimientoCatalogo from '@/pages/CumplimientoCatalogo';
-import CumplimientoMisDocumentos from '@/pages/CumplimientoMisDocumentos';
 import CostosLista from '@/pages/CostosLista';
 import JornadaPresupuestal from '@/pages/JornadaPresupuestal';
 import CumplimientoReportesEjecutivos from '@/pages/CumplimientoReportesEjecutivos';
@@ -542,10 +540,12 @@ function AuthenticatedApp() {
           <Route path="/accesos"            element={<Accesos />} />
           <Route path="/auditoria"          element={<Auditoria />} />
           <Route path="/cumplimiento"              element={<CumplimientoDashboard />} />
-          <Route path="/cumplimiento/panel-general" element={<CumplimientoPanelGeneral />} />
-          <Route path="/cumplimiento/documentos"    element={<CumplimientoDocumentos />} />
+          <Route path="/cumplimiento/vigencias"     element={<CumplimientoVigencias />} />
+          {/* Documentos, Panel General y Mis Documentos se reemplazaron por Vigencias (descarga masiva del compliance) */}
+          <Route path="/cumplimiento/panel-general" element={<Navigate to="/cumplimiento/vigencias" replace />} />
+          <Route path="/cumplimiento/documentos"    element={<Navigate to="/cumplimiento/vigencias" replace />} />
           <Route path="/cumplimiento/catalogo"      element={<CumplimientoCatalogo />} />
-          <Route path="/cumplimiento/mis-documentos" element={<CumplimientoMisDocumentos />} />
+          <Route path="/cumplimiento/mis-documentos" element={<Navigate to="/cumplimiento/vigencias" replace />} />
           <Route path="/cumplimiento/costos"        element={<CostosLista />} />
           <Route path="/cumplimiento/jornada-presupuestal" element={<JornadaPresupuestal />} />
           <Route path="/cumplimiento/reportes-ejecutivos" element={<CumplimientoReportesEjecutivos />} />

@@ -272,25 +272,9 @@ export default function CumplimientoCatalogo() {
     <div className="p-6 lg:p-8 max-w-[1400px] mx-auto space-y-6">
       <div className="flex items-start justify-between gap-4 flex-wrap">
         <PageHeader title="Catálogo de Cumplimiento" subtitle="La receta base de documentos y las excepciones por colegio" />
-        <div className="flex items-center gap-2">
-          <input
-            type="number"
-            value={añoSincronizar}
-            onChange={e => {
-              const v = parseInt(e.target.value, 10);
-              if (!isNaN(v)) setAñoSincronizar(v);
-            }}
-            className="w-24 text-sm font-bold text-slate-700 border border-slate-300 rounded-lg px-3 py-2 bg-white focus:ring-2 focus:ring-slate-900 focus:outline-none"
-          />
-          <button onClick={sincronizar} disabled={sincronizando}
-            className="inline-flex items-center gap-2 px-4 py-2 bg-slate-900 text-white rounded-lg text-sm font-bold hover:bg-slate-800 disabled:opacity-50 transition-colors">
-            {sincronizando ? <Loader2 className="w-4 h-4 animate-spin" /> : <RefreshCw className="w-4 h-4" />}
-            Sincronizar checklist {añoSincronizar}
-          </button>
-        </div>
       </div>
       <p className="text-xs text-slate-400 -mt-4">
-        Sincronizar genera el checklist del año elegido sin tocar los años anteriores — así cada año queda como historial aparte.
+        El estado de cada colegio ya no se genera aquí: viene de la descarga masiva del compliance (Vigencias de Cumplimiento). Las excepciones de abajo solo marcan "No aplica" cuando el compliance no reporta ese documento.
       </p>
 
       {/* ─── Catálogo de conceptos (la receta) ─────────────────────────────── */}
