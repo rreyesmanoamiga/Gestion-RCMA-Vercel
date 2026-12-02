@@ -227,9 +227,12 @@ export async function generarPDFSeguimientoCompliance(datos: DatosVigencias, car
     referencia: `CN-SEG-${(carga?.fecha_corte ?? '').slice(0, 10) || 'sin-corte'}`,
     orientacion: 'l',
   });
-  const T = datos.total;
+  // Totales solo con los conceptos del portal (sin "Otros")
+  const T = vacio();
+  datos.filas.forEach(f => datos.conceptos.filter(c => c.secciones?.length).forEach(c => { T[datos.celda(f.colegio, c.id).s]++; }));
+  const Tpct = pctDe(T);
   kpisPdf(ctx, [
-    { etiqueta: 'Cumplimiento global', valor: `${T.pct}%`, color: colorPct(T.pct) },
+    { etiqueta: 'Cumplimiento global', valor: `${Tpct}%`, color: colorPct(Tpct) },
     { etiqueta: 'Vigentes', valor: String(T.vig), color: C.verde },
     { etiqueta: 'Por expirar', valor: String(T.exp), color: C.ambar },
     { etiqueta: 'No vigentes', valor: String(T.nov), color: C.rojo },
@@ -237,52 +240,55 @@ export async function generarPDFSeguimientoCompliance(datos: DatosVigencias, car
     { etiqueta: 'Colegios', valor: String(datos.filas.length) },
   ]);
 
-  // Por colegio: conteos + el vencimiento más próximo
-  const detalle = datos.filas.map(f => {
-    const nov: { c: ConceptoV; txt: string }[] = [], exp: { c: ConceptoV; con: string; hasta: string | null }[] = [];
-    for (const c of datos.conceptos) {
-      const x = datos.celda(f.colegio, c.id);
-      if (x.s === 'nov') nov.push({ c, txt: c.nombre });
-      if (x.s === 'exp') exp.push({ c, con: c.nombre, hasta: x.d?.vigente_hasta ?? null });
-    }
-    exp.sort((a, b) => (a.hasta ?? '9').localeCompare(b.hasta ?? '9'));
-    return { f, nov, exp };
-  });
-  seccionPdf(ctx, 'Avance por colegio (de menor a mayor)');
-  tablaPdf(ctx, [
-    { t: 'Colegio', w: 9 }, { t: 'Territorio', w: 9 },
-    { t: 'Vig.', w: 5, align: 'center' }, { t: 'Por exp.', w: 6, align: 'center' }, { t: 'No vig.', w: 6, align: 'center' }, { t: 'S/D', w: 5, align: 'center' },
-    { t: 'Avance', w: 14 }, { t: '%', w: 5, align: 'right' }, { t: 'Próximo vencimiento', w: 41 },
-  ], detalle.map(({ f, exp }) => [
-    { v: nombreColegio(f.colegio), bold: true }, f.territorio,
-    { v: String(f.t.vig), color: C.verde }, { v: String(f.t.exp), color: C.ambar }, { v: String(f.t.nov), color: C.rojo }, { v: String(f.t.sd), color: C.gris },
-    f.base ? { v: '', barra: { pct: f.pct, color: colorPct(f.pct) } } : { v: 'sin dato', color: C.gris },
-    f.base ? { v: `${f.pct}%`, bold: true, color: colorPct(f.pct) } : { v: '—', color: C.gris },
-    exp[0] ? { v: `${fechaMx(exp[0].hasta)} · ${exp[0].con}${exp.length > 1 ? ` (+${exp.length - 1})` : ''}`, color: C.ambar } : { v: '—', color: C.gris },
-  ]), { alto: 5.2, tam: 7 });
+  // Solo las secciones del portal (Generales / Requisitos); "Otros" no va en este reporte
+  const SECS = ['Generales', 'Requisitos'] as const;
+  const delPortal = datos.conceptos.filter(c => c.secciones?.length);
+  const ordenTerr = (t: string) => (t === 'MEXICO' ? 0 : t === 'NORTE' ? 1 : 2);
+  const detalle = [...datos.filas]
+    .sort((a, b) => ordenTerr(a.territorio) - ordenTerr(b.territorio) || a.pct - b.pct || a.colegio.localeCompare(b.colegio))
+    .map(f => {
+      const nov: { c: ConceptoV; txt: string }[] = [], exp: { c: ConceptoV; con: string; hasta: string | null }[] = [];
+      const porSec = SECS.map(sx => {
+        const t = vacio(); const prox: { con: string; hasta: string | null }[] = [];
+        delPortal.filter(c => enSeccion(c, sx)).forEach(c => {
+          const x = datos.celda(f.colegio, c.id); t[x.s]++;
+          if (x.s === 'exp') prox.push({ con: c.nombre, hasta: x.d?.vigente_hasta ?? null });
+        });
+        prox.sort((a, b) => (a.hasta ?? '9').localeCompare(b.hasta ?? '9'));
+        return { sx, t, base: t.vig + t.exp + t.nov, pct: pctDe(t), prox };
+      });
+      for (const c of delPortal) {
+        const x = datos.celda(f.colegio, c.id);
+        if (x.s === 'nov') nov.push({ c, txt: c.nombre });
+        if (x.s === 'exp') exp.push({ c, con: c.nombre, hasta: x.d?.vigente_hasta ?? null });
+      }
+      return { f, nov, exp, porSec };
+    });
 
-  const secsG = porSeccion(datos, datos.filas.map(f => f.colegio));
-  seccionPdf(ctx, 'Avance por sección del portal', altoTabla(secsG.length, 5.2));
+  seccionPdf(ctx, 'Avance por sección del portal', altoTabla(2, 5.2));
   tablaPdf(ctx, [
     { t: 'Sección', w: 22 }, { t: 'Vig.', w: 6, align: 'center' }, { t: 'Por exp.', w: 7, align: 'center' },
     { t: 'No vig.', w: 7, align: 'center' }, { t: 'S/D', w: 6, align: 'center' }, { t: 'Avance', w: 40 }, { t: '%', w: 6, align: 'right' },
-  ], secsG.map(filaSeccionCompacta), { alto: 5.2, tam: 7 });
+  ], porSeccion(datos, datos.filas.map(f => f.colegio)).filter(x => !x.seccion.startsWith('Otros')).map(filaSeccionCompacta), { alto: 5.2, tam: 7 });
 
-  seccionPdf(ctx, 'Avance por materia', altoTabla(new Set(datos.conceptos.map(c => c.materia)).size, 5.2));
+  seccionPdf(ctx, 'Avance por colegio · Territorio México y luego Norte (de menor a mayor)');
   tablaPdf(ctx, [
-    { t: 'Materia', w: 22 }, { t: 'Vig.', w: 6, align: 'center' }, { t: 'Por exp.', w: 7, align: 'center' },
-    { t: 'No vig.', w: 7, align: 'center' }, { t: 'S/D', w: 6, align: 'center' }, { t: 'Avance', w: 40 }, { t: '%', w: 6, align: 'right' },
-  ], porMateria(datos, datos.filas.map(f => f.colegio)).sort((a, b) => a.pct - b.pct).map(m => {
-    const base = m.t.vig + m.t.exp + m.t.nov;
-    return [{ v: m.materia, bold: true }, { v: String(m.t.vig), color: C.verde }, { v: String(m.t.exp), color: C.ambar },
-      { v: String(m.t.nov), color: C.rojo }, { v: String(m.t.sd), color: C.gris },
-      base ? { v: '', barra: { pct: m.pct, color: colorPct(m.pct) } } : { v: 'sin dato en el compliance', color: C.gris },
-      base ? { v: `${m.pct}%`, bold: true, color: colorPct(m.pct) } : { v: '—', color: C.gris }];
-  }), { alto: 5.2, tam: 7 });
+    { t: 'Colegio', w: 8 }, { t: 'Territorio', w: 8 }, { t: 'Sección', w: 10 },
+    { t: 'Vig.', w: 5, align: 'center' }, { t: 'Por exp.', w: 6, align: 'center' }, { t: 'No vig.', w: 6, align: 'center' }, { t: 'S/D', w: 5, align: 'center' },
+    { t: 'Avance', w: 15 }, { t: '%', w: 5, align: 'right' }, { t: 'Próximo vencimiento', w: 32 },
+  ], detalle.flatMap(({ f, porSec }) => porSec.map((p, i) => [
+    i === 0 ? { v: nombreColegio(f.colegio), bold: true } : '', i === 0 ? f.territorio : '',
+    { v: p.sx, bold: true, color: C.navy },
+    { v: String(p.t.vig), color: C.verde }, { v: String(p.t.exp), color: C.ambar }, { v: String(p.t.nov), color: C.rojo }, { v: String(p.t.sd), color: C.gris },
+    p.base ? { v: '', barra: { pct: p.pct, color: colorPct(p.pct) } } : { v: 'sin dato', color: C.gris },
+    p.base ? { v: `${p.pct}%`, bold: true, color: colorPct(p.pct) } : { v: '—', color: C.gris },
+    p.prox[0] ? { v: `${fechaMx(p.prox[0].hasta)} · ${p.prox[0].con}${p.prox.length > 1 ? ` (+${p.prox.length - 1})` : ''}`, color: C.ambar } : { v: '—', color: C.gris },
+  ] as (CeldaPdf | string)[])), { alto: 5, tam: 6.8, grupo: 2 });
 
   // Concentrado al final
   const conPend = detalle.filter(d => d.nov.length || d.exp.length);
-  seccionPdf(ctx, `Concentrado · No vigentes (${T.nov}) y por expirar (${T.exp}) por colegio`);
+  const nNov = detalle.reduce((n, d) => n + d.nov.length, 0), nExp = detalle.reduce((n, d) => n + d.exp.length, 0);
+  seccionPdf(ctx, `Concentrado · No vigentes (${nNov}) y por expirar (${nExp}) por colegio`);
   tablaPdf(ctx, [{ t: 'Colegio', w: 8 }, { t: 'No vigentes', w: 56 }, { t: 'Por expirar (vence)', w: 36 }],
     conPend.map(({ f, nov, exp }) => [
       { v: `${nombreColegio(f.colegio)}\n${f.pct}%`, bold: true, color: colorPct(f.pct) },

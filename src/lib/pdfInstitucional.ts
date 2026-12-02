@@ -167,7 +167,8 @@ export function textoPdf(ctx: Ctx, texto: string, op: { tam?: number; color?: RG
 export interface Columna { t: string; w: number; align?: 'left' | 'right' | 'center' }
 export interface Celda { v: string; color?: RGB; bold?: boolean; barra?: { pct: number; color: RGB } }
 /** Tabla con encabezado (se repite al saltar de página) y renglones alternados */
-export function tablaPdf(ctx: Ctx, columnas: Columna[], filas: (Celda | string)[][], op: { alto?: number; tam?: number; ajustar?: boolean } = {}) {
+export function tablaPdf(ctx: Ctx, columnas: Columna[], filas: (Celda | string)[][], op: { alto?: number; tam?: number; ajustar?: boolean; grupo?: number } = {}) {
+  // grupo: renglones que forman un bloque (mismo sombreado, no se separan entre hojas)
   const { doc, W, M } = ctx;
   const ancho = W - 2 * M, total = columnas.reduce((s, c) => s + c.w, 0);
   const ws = columnas.map(c => (c.w / total) * ancho);
@@ -197,8 +198,10 @@ export function tablaPdf(ctx: Ctx, columnas: Columna[], filas: (Celda | string)[
     });
     const n = Math.max(1, ...lineas.map(l => l.length));
     const rh = n === 1 ? rhBase : n * interlinea + 2.6;
-    if (asegurar(ctx, rh)) { if (ctx.seccion) barraSeccion(ctx, `${ctx.seccion} (continuación)`); encabezado(); }
-    if (r % 2 === 1) { fill(doc, [248, 250, 252]); doc.rect(M, ctx.y, ancho, rh, 'F'); }
+    const g = op.grupo ?? 1;
+    const alto = g > 1 && r % g === 0 ? rh * g : rh;
+    if (asegurar(ctx, alto)) { if (ctx.seccion) barraSeccion(ctx, `${ctx.seccion} (continuación)`); encabezado(); }
+    if (Math.floor(r / g) % 2 === 1) { fill(doc, [248, 250, 252]); doc.rect(M, ctx.y, ancho, rh, 'F'); }
     let x = M;
     fila.forEach((cel, i) => {
       const c: Celda = typeof cel === 'string' ? { v: cel } : cel;
@@ -215,7 +218,7 @@ export function tablaPdf(ctx: Ctx, columnas: Columna[], filas: (Celda | string)[
       }
       x += ws[i];
     });
-    draw(doc, [241, 245, 249]); doc.setLineWidth(0.2); doc.line(M, ctx.y + rh, M + ancho, ctx.y + rh);
+    if ((r + 1) % g === 0) { draw(doc, [226, 232, 240]); doc.setLineWidth(0.2); doc.line(M, ctx.y + rh, M + ancho, ctx.y + rh); }
     ctx.y += rh;
   });
   ctx.y += 4;
