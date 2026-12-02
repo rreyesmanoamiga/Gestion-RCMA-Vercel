@@ -242,12 +242,15 @@ serve(async (req) => {
       .eq('fecha_programada', hoyISO);
 
     const completadoSet = new Set((completions || []).map((c: any) => `${c.colegio}|${c.actividad_ref}`));
+    // Lo que no le aplica a cada colegio (maintenance_no_aplica) no se le reclama
+    const { data: naRaw = [] } = await supabase.from('maintenance_no_aplica').select('colegio, actividad_ref');
+    const noAplica = new Set((naRaw || []).map((r: any) => `${r.colegio}|${r.actividad_ref}`));
 
     let sent = 0;
     const erroresEnvio: string[] = [];
 
     for (const colegio of colegiosARevisar) {
-      const pendientes = actividadesHoy.filter(act => !completadoSet.has(`${colegio}|${actividadRef(act)}`));
+      const pendientes = actividadesHoy.filter(act => !completadoSet.has(`${colegio}|${actividadRef(act)}`) && !noAplica.has(`${colegio}|${actividadRef(act)}`));
       if (pendientes.length === 0) continue; // ya marcó todo — no se le manda nada
 
       const destinatarios = recipients.filter(r => r.colegio === colegio || !r.colegio);

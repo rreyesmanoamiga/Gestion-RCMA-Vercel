@@ -293,8 +293,13 @@ serve(async (req) => {
     // ── Destinatarios con filtro de actividades ─────────────────────────────
     const { data: recipientsRaw = [] } = await supabase
       .from('maintenance_notification_recipients')
-      .select('email, actividades_ids')
+      .select('email, actividades_ids, colegio')
       .eq('activo', true);
+
+    // Lo que no le aplica a cada colegio (maintenance_no_aplica): no se le recuerda
+    const { data: naRaw = [] } = await supabase.from('maintenance_no_aplica').select('colegio, actividad_ref');
+    const noAplica = new Set((naRaw || []).map((r: any) => `${r.colegio}|${r.actividad_ref}`));
+    const refDe = (a: Actividad) => (typeof a.id === 'number' ? `base:${a.id}` : `custom:${a.id}`);
 
     let sent = 0;
     const MESES = ['enero','febrero','marzo','abril','mayo','junio','julio','agosto','septiembre','octubre','noviembre','diciembre'];
@@ -311,9 +316,10 @@ serve(async (req) => {
     for (const r of (recipientsRaw || []) as any[]) {
       if (!r.email) continue;
       // Si tiene filtro, enviar solo las actividades que le corresponden
-      const actividadesParaEste: Actividad[] = r.actividades_ids == null
+      const actividadesParaEste: Actividad[] = (r.actividades_ids == null
         ? actividadesHoy
-        : actividadesHoy.filter(act => (r.actividades_ids as number[]).includes(Number(act.id)));
+        : actividadesHoy.filter(act => (r.actividades_ids as number[]).includes(Number(act.id))))
+        .filter(act => !r.colegio || !noAplica.has(`${r.colegio}|${refDe(act)}`));
 
       if (actividadesParaEste.length === 0) continue;
 

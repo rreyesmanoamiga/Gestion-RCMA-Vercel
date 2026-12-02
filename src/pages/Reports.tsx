@@ -1699,11 +1699,15 @@ export default function Reports() {
   const { data: rawCompletions_ = [] } = useQuery({
     queryKey: ['maintenance_completions-report', inicioMesReport],
     queryFn: async () => {
-      const { data, error } = await supabase.from('maintenance_completions').select('colegio')
+      const { data, error } = await supabase.from('maintenance_completions').select('colegio, actividad_ref')
         .gte('fecha_programada', inicioMesReport).lte('fecha_programada', finMesReport);
       if (error) throw error;
       return data ?? [];
     },
+  });
+  const { data: rawNoAplica = [] } = useQuery({
+    queryKey: ['maintenance_no_aplica-report'],
+    queryFn: async () => { const { data, error } = await supabase.from('maintenance_no_aplica').select('colegio, actividad_ref'); if (error) throw error; return data ?? []; },
   });
   const { data: rawRequisiciones_ = [] } = useQuery({
     queryKey: ['insumos_requisiciones-report'],
@@ -1806,14 +1810,19 @@ export default function Reports() {
 
   const cumplimiento = useMemo((): ColegioCumplimiento[] => {
     const { todasActividades } = mergeActividadesConCustom(rawCustomMaintenance as any[]);
-    let totalInstancias = 0;
-    todasActividades.forEach(act => { totalInstancias += calcularFechasEnMes(act, hoyReport.getFullYear(), hoyReport.getMonth()).length; });
+    const ref = (a: any) => (a.esPersonalizada ? `custom:${a.customId}` : `base:${a.id}`);
+    const noAplica = new Set((rawNoAplica as { colegio: string; actividad_ref: string }[]).map(e => `${e.colegio}|${e.actividad_ref}`));
     return alc(COLEGIOS).map(c => {
-      const completados = (rawCompletions as { colegio: string }[]).filter(r => r.colegio === c.colegio).length;
+      // Programado del colegio: el catálogo menos lo que no le aplica
+      let totalInstancias = 0;
+      todasActividades.filter(a => !noAplica.has(`${c.colegio}|${ref(a)}`))
+        .forEach(act => { totalInstancias += calcularFechasEnMes(act, hoyReport.getFullYear(), hoyReport.getMonth()).length; });
+      const completados = (rawCompletions as { colegio: string; actividad_ref: string }[])
+        .filter(r => r.colegio === c.colegio && !noAplica.has(`${c.colegio}|${r.actividad_ref}`)).length;
       const pct = totalInstancias > 0 ? Math.round((completados / totalInstancias) * 100) : 0;
       return { colegio: c.colegio, territorio: c.territorio, completados, total: totalInstancias, pct };
     });
-  }, [rawCustomMaintenance, rawCompletions, filtrarPorAlcance]);
+  }, [rawCustomMaintenance, rawCompletions, rawNoAplica, filtrarPorAlcance]);
 
   const stats = useMemo((): Stats => ({
     total:       projects.length,

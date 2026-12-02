@@ -81,6 +81,13 @@ function actividades(custom: any[]): Act[] {
   return [...base, ...propias];
 }
 
+/** Actividades que NO aplican por colegio (maintenance_no_aplica): "colegio|ref" */
+async function noAplica(db: any): Promise<Set<string>> {
+  const { data, error } = await db.from('maintenance_no_aplica').select('colegio, actividad_ref');
+  if (error) throw error;
+  return new Set((data ?? []).map((r: any) => `${r.colegio}|${r.actividad_ref}`));
+}
+
 const iso = (t: number) => new Date(t).toISOString().slice(0, 10);
 /** Fechas programadas entre dos días (YYYY-MM-DD): domingo se recorre a lunes; las diarias no corren en domingo */
 function fechas(a: Act, desde: string, hasta: string): string[] {
@@ -492,6 +499,7 @@ async function avisosPC(db: any, prueba: boolean) {
     db.from('pc_reportes_control').select('*'),
   ]);
   const acts = actividades(custom ?? []);
+  const na = await noAplica(db);
   const nombreDe = (c: string) => (dir ?? []).find((d: any) => d.codigo === c)?.nombre || c;
   const previo = new Map<string, any>((control ?? []).map((r: any) => [`${r.colegio}|${r.periodo}`, r]));
 
@@ -511,8 +519,10 @@ async function avisosPC(db: any, prueba: boolean) {
   const filas: any[] = [], nuevos: any[] = [], atrasados: any[] = [];
   for (const colegio of COLEGIOS) {
     meses.forEach((m, k) => {
-      const prog = programa[k].length;
-      const hechas = programa[k].filter(x => hechasSet.has(`${colegio}|${x}`)).length;
+      // Programa del colegio: sin lo que no le aplica
+      const progCol = programa[k].filter(x => !na.has(`${colegio}|${x.split('|')[0]}`));
+      const prog = progCol.length;
+      const hechas = progCol.filter(x => hechasSet.has(`${colegio}|${x}`)).length;
       const p = pct(hechas, prog);
       const ant = previo.get(`${colegio}|${m.periodo}`);
       const completo = prog > 0 && hechas >= prog;
@@ -651,6 +661,7 @@ Deno.serve(async (req) => {
       db.from('directorio').select('codigo, nombre, dir_nombre, dir_correo, adm_nombre, adm_correo, car_nombre, car_correo, gerente_correo, director_nacional_correo'),
     ]);
     const acts = actividades(custom ?? []);
+    const na = await noAplica(db);
     const general = (dir ?? []).find((d: any) => d.codigo === 'GENERAL') ?? {};
 
     const resultados: any[] = [];
@@ -665,7 +676,9 @@ Deno.serve(async (req) => {
           if (error) throw error;
           comp = comp.concat(data ?? []); if (!data || data.length < 1000) break;
         }
-        const r = calcular(colegio, nombre, acts, comp, año, mes);
+        // Sin lo que no le aplica al colegio (ni sus registros)
+        const r = calcular(colegio, nombre, acts.filter(a => !na.has(`${colegio}|${a.ref}`)),
+          comp.filter(c => !na.has(`${colegio}|${c.actividad_ref}`)), año, mes);
         const cc3 = colegio.replace(/^MA\s+/, '');
         const folio = `MTTO-${cc3}-${año}-${String(mes + 1).padStart(2, '0')}`;
         const pdf = await construirPdf(r, folio, emision, { director: ficha.dir_nombre, administrador: ficha.adm_nombre, car: ficha.car_nombre });

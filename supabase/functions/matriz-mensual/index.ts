@@ -74,7 +74,7 @@ function fechasEnMes(act: Actividad, año: number, mes: number): number {
 // ─── Datos ───────────────────────────────────────────────────────────────────
 export interface DatosMatriz {
   projects: any[]; checklists: any[]; tickets: any[]; anteproyectos: any[]; solicitudes: any[];
-  minimos: any[]; ticketsMas: any[]; customMaintenance: any[]; completions: { colegio: string }[];
+  minimos: any[]; ticketsMas: any[]; customMaintenance: any[]; completions: { colegio: string; actividad_ref: string }[]; noAplica: { colegio: string; actividad_ref: string }[];
   requisiciones: any[]; planteles: any[]; pagosLev: any[]; reportesLev: any[];
   nexusNotas: any[]; nexusPendientes: any[];
   complianceDocs: any[]; compliancePendientes: any[]; complianceNotas: any[]; complianceSeguimientos: any[];
@@ -104,7 +104,7 @@ async function leerDatos(db: any, año: number, mes: number): Promise<DatosMatri
     todo('projects', '*', desc), Promise.resolve([] as any[]) /* checklists: módulo retirado (nov 2026) */, todo('tickets', '*', desc),
     todo('anteproyectos', '*', desc), todo('solicitudes', '*', desc), Promise.resolve([] as any[]) /* minimos_indispensables: retirado */,
     todo('tickets_mas', '*', desc), todo('custom_maintenance'),
-    todo('maintenance_completions', 'colegio', undefined, q => q.gte('fecha_programada', ini).lte('fecha_programada', fin)),
+    todo('maintenance_completions', 'colegio, actividad_ref', undefined, q => q.gte('fecha_programada', ini).lte('fecha_programada', fin)),
     todo('insumos_requisiciones', '*', desc), todo('levantamiento_planteles', '*', ['colegio_nombre', true]),
     todo('levantamiento_pagos'), todo('levantamiento_reportes', '*', ['fecha_reporte', false]),
     todo('nexus_notas', '*', ['updated_at', false]), todo('nexus_pendientes', '*', desc),
@@ -112,9 +112,10 @@ async function leerDatos(db: any, año: number, mes: number): Promise<DatosMatri
     todo('compliance_pendientes', '*', desc), todo('compliance_notas', '*', ['updated_at', false]),
     todo('compliance_seguimientos', '*', desc),
   ]);
+  const noAplica = await todo('maintenance_no_aplica', 'colegio, actividad_ref');
   return { projects, checklists, tickets, anteproyectos, solicitudes, minimos, ticketsMas, customMaintenance, completions,
     requisiciones, planteles, pagosLev, reportesLev, nexusNotas, nexusPendientes,
-    complianceDocs, compliancePendientes, complianceNotas, complianceSeguimientos };
+    complianceDocs, compliancePendientes, complianceNotas, complianceSeguimientos, noAplica };
 }
 
 // ─── Hojas (mismo contenido que exportMatrizExcel de Reports.tsx) ────────────
@@ -176,10 +177,14 @@ function construirHojas(data: DatosMatriz, año: number, mes: number) {
     [14, 24, 12, 18, 22, 14, 14]);
 
   // ── Cumplimiento de Mantenimiento (del mes que cerró) ──
-  let totalInstancias = 0;
-  todasLasActividades(data.customMaintenance).forEach(a => { totalInstancias += fechasEnMes(a, año, mes); });
+  // Programado por colegio: el catálogo menos lo que no le aplica (maintenance_no_aplica)
+  const acts = todasLasActividades(data.customMaintenance);
+  const refDe = (a: Actividad) => (typeof a.id === 'number' ? `base:${a.id}` : `custom:${a.id}`);
+  const na = new Set(data.noAplica.map(e => `${e.colegio}|${e.actividad_ref}`));
   const cumplimiento = COLEGIOS.filter(c => c.colegio.startsWith('MA ')).map(c => { // solo colegios
-    const completados = data.completions.filter(r => r.colegio === c.colegio).length;
+    let totalInstancias = 0;
+    acts.filter(a => !na.has(`${c.colegio}|${refDe(a)}`)).forEach(a => { totalInstancias += fechasEnMes(a, año, mes); });
+    const completados = data.completions.filter(r => r.colegio === c.colegio && !na.has(`${c.colegio}|${r.actividad_ref}`)).length;
     const pct = totalInstancias > 0 ? Math.round((completados / totalInstancias) * 100) : 0;
     return { ...c, completados, total: totalInstancias, pct };
   });

@@ -1,6 +1,6 @@
 import React, { useState, useMemo } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { ChevronLeft, ChevronRight, Calendar, CheckCircle2, Clock, AlertTriangle, Wrench, X, Plus, Trash2, Bell, Mail, UserPlus, Pencil, Lock, Search, ChevronDown, ChevronUp, BellOff, Filter, FileSpreadsheet, Loader2, FileText, Camera, CalendarCheck } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Calendar, CheckCircle2, Clock, AlertTriangle, Wrench, X, Plus, Trash2, Bell, Mail, UserPlus, Pencil, Lock, Search, ChevronDown, ChevronUp, BellOff, Filter, FileSpreadsheet, Loader2, FileText, Camera, CalendarCheck, ListChecks } from 'lucide-react';
 import { supabase } from '@/lib/supabaseClient';
 import { COLEGIOS as TODOS_COLEGIOS } from '@/lib/colegios';
 // El Calendario de Mantenimiento solo lleva colegios (sin clínicas, oficinas ni General)
@@ -17,6 +17,7 @@ import {
 import { useDirectorio, getDirector, getAdministrador, findColegio } from '@/lib/directorio';
 import { useSharePointUpload, subirArchivoOneDrive } from '@/hooks/useSharePointUpload';
 import DetalleCumplimientoColegio, { type InstanciaActividad } from '@/components/calendario/DetalleCumplimientoColegio';
+import AplicabilidadColegios, { useNoAplica } from '@/components/calendario/AplicabilidadColegios';
 
 // Comprime/redimensiona una foto antes de subirla — clave para que la
 // evidencia obligatoria de mantenimiento no dispare el uso de almacenamiento.
@@ -644,6 +645,19 @@ export default function CalendarioMantenimiento() {
   const fechaISO = (d: Date) => `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
   const actividadRef = (act: Actividad) => act.esPersonalizada ? `custom:${act.customId}` : `base:${act.id}`;
 
+  // ── Aplica / No aplica por colegio ──
+  // Por default todo aplica; el admin marca excepciones (maintenance_no_aplica).
+  // Lo que no aplica no se le muestra al colegio ni cuenta en su %.
+  const [showAplicabilidad, setShowAplicabilidad] = useState(false);
+  const { data: noAplica = [] } = useNoAplica();
+  const noAplicaSet = useMemo(() => new Set(noAplica.map(e => `${e.colegio}|${e.actividad_ref}`)), [noAplica]);
+  const aplicaEn = (colegio: string, act: Actividad) => !noAplicaSet.has(`${colegio}|${actividadRef(act)}`);
+  const actividadesDe = (colegio: string) => todasActividades.filter(a => aplicaEn(colegio, a));
+  // Lo que ve el usuario: el colegio solo lo que le aplica; admin/consulta, el catálogo completo
+  const actividadesVista = useMemo(
+    () => (esAdminColegio ? todasActividades.filter(a => !noAplicaSet.has(`${miColegio}|${actividadRef(a)}`)) : todasActividades),
+    [esAdminColegio, todasActividades, noAplicaSet, miColegio]);
+
   // Trae los cumplimientos del mes visible (alcanza para pintar los checks del
   // calendario/lista); el reporte de "Cumplimiento" pide su propio rango aparte.
   const inicioMesISO = fechaISO(new Date(año, mes, 1));
@@ -734,7 +748,7 @@ export default function CalendarioMantenimiento() {
     const { ini, fin } = rangoSemana(semanaModal.cual);
     const hechas = new Set(completionsSemana.map((c: any) => `${c.fecha_programada}|${c.actividad_ref}`));
     const out: { act: Actividad; fecha: Date }[] = [];
-    todasActividades.filter(a => !requiereFoto(a)).forEach(act => {
+    actividadesVista.filter(a => !requiereFoto(a)).forEach(act => {
       const meses = new Set([`${ini.getFullYear()}-${ini.getMonth()}`, `${fin.getFullYear()}-${fin.getMonth()}`]);
       meses.forEach(m => {
         const [y, mm] = m.split('-').map(Number);
@@ -744,7 +758,7 @@ export default function CalendarioMantenimiento() {
       });
     });
     return out.sort((a, b) => a.fecha.getTime() - b.fecha.getTime() || a.act.actividad.localeCompare(b.act.actividad));
-  }, [semanaModal, completionsSemana, todasActividades]);
+  }, [semanaModal, completionsSemana, actividadesVista]);
   const [marcandoSemana, setMarcandoSemana] = useState(false);
   const marcarSemana = async () => {
     if (!pendientesSemana.length) return;
@@ -769,7 +783,7 @@ export default function CalendarioMantenimiento() {
 
   const actividadesPorDia = useMemo(() => {
     const mapa: Record<number, Actividad[]> = {};
-    const actsFiltradas = categoriaFiltro === 'Todas' ? todasActividades : todasActividades.filter(a => a.categoria === categoriaFiltro);
+    const actsFiltradas = categoriaFiltro === 'Todas' ? actividadesVista : actividadesVista.filter(a => a.categoria === categoriaFiltro);
     actsFiltradas.forEach(act => {
       calcularFechasEnMes(act, año, mes).forEach(f => {
         const dia = f.getDate();
@@ -778,7 +792,7 @@ export default function CalendarioMantenimiento() {
       });
     });
     return mapa;
-  }, [año, mes, categoriaFiltro, todasActividades]);
+  }, [año, mes, categoriaFiltro, actividadesVista]);
 
   const resumen = useMemo(() => {
     let total = 0, limpiar = 0, renovar = 0, revisar = 0;
@@ -801,6 +815,12 @@ export default function CalendarioMantenimiento() {
     todasActividades.forEach(act => { total += calcularFechasEnMes(act, año, mes).length; });
     return total;
   }, [todasActividades, año, mes]);
+  // Lo programado del mes para un colegio (sin lo que no le aplica)
+  const instanciasMesDe = (colegio: string) => {
+    let total = 0;
+    actividadesDe(colegio).forEach(act => { total += calcularFechasEnMes(act, año, mes).length; });
+    return total;
+  };
 
   // Todas las actividades del mes de un colegio, con su cumplimiento (desglose
   // por día en la vista de Cumplimiento)
@@ -808,7 +828,7 @@ export default function CalendarioMantenimiento() {
     const porClave = new Map(completions.filter(c => c.colegio === colegio)
       .map(c => [`${c.fecha_programada}|${c.actividad_ref}`, c]));
     const lista: InstanciaActividad[] = [];
-    todasActividades.forEach(act => {
+    actividadesDe(colegio).forEach(act => {
       calcularFechasEnMes(act, año, mes).forEach(f => {
         const comp = porClave.get(`${fechaISO(f)}|${actividadRef(act)}`);
         lista.push({
@@ -895,7 +915,7 @@ export default function CalendarioMantenimiento() {
         colegioNombre: pcColegio,
         territorio: colegioInfo?.territorio ?? '—',
         año: pcAño,
-        todasActividades,
+        todasActividades: actividadesDe(pcColegio),
         actividadRef,
         completionsSet,
       });
@@ -938,7 +958,7 @@ export default function CalendarioMantenimiento() {
         territorio: colegioInfo?.territorio ?? '—',
         año: pcAño,
         mes: pcMes,
-        todasActividades,
+        todasActividades: actividadesDe(pcColegio),
         actividadRef,
         completionsSet,
         directorNombre: getDirector(directorioRowsPC, pcColegio).nombre,
@@ -969,26 +989,29 @@ export default function CalendarioMantenimiento() {
 
       const completadasPorColegio = new Map<string, number>();
       (data ?? []).forEach((c: any) => {
+        if (noAplicaSet.has(`${c.colegio}|${c.actividad_ref}`)) return; // no aplica: no cuenta
         completadasPorColegio.set(c.colegio, (completadasPorColegio.get(c.colegio) ?? 0) + 1);
       });
 
-      // Total programado del año (hasta hoy) es el mismo para todos los colegios,
-      // ya que el catálogo es universal/nacional.
+      // Total programado del año (hasta hoy) por colegio: el catálogo menos lo que no le aplica
       const hoy = new Date();
-      let totalProgramado = 0;
-      for (let m = 0; m < 12; m++) {
-        if (pcAño > hoy.getFullYear() || (pcAño === hoy.getFullYear() && m > hoy.getMonth())) break;
-        todasActividades.forEach(act => {
-          totalProgramado += calcularFechasEnMes(act, pcAño, m).filter(f => f <= hoy).length;
-        });
-      }
+      const programadoDe = (colegio: string) => {
+        let total = 0;
+        for (let m = 0; m < 12; m++) {
+          if (pcAño > hoy.getFullYear() || (pcAño === hoy.getFullYear() && m > hoy.getMonth())) break;
+          actividadesDe(colegio).forEach(act => {
+            total += calcularFechasEnMes(act, pcAño, m).filter(f => f <= hoy).length;
+          });
+        }
+        return total;
+      };
 
       const datos: CumplimientoColegioPC[] = COLEGIOS.map(c => ({
         colegio: c.colegio,
         colegioNombre: c.colegio,
         territorio: c.territorio,
         completadas: completadasPorColegio.get(c.colegio) ?? 0,
-        totalProgramado,
+        totalProgramado: programadoDe(c.colegio),
       }));
 
       const archivo = await generarReporteGeneralPDF({
@@ -1117,6 +1140,10 @@ export default function CalendarioMantenimiento() {
                     {activeRecipients}
                   </span>
                 )}
+              </button>
+              <button onClick={() => setShowAplicabilidad(true)}
+                className="px-4 py-2 rounded-md text-sm font-medium border border-slate-300 text-slate-700 hover:bg-slate-50 transition-colors flex items-center gap-2">
+                <ListChecks className="w-4 h-4" /> Aplica / No aplica
               </button>
               <button onClick={() => setShowGestion(true)}
                 className="px-4 py-2 rounded-md text-sm font-medium border border-slate-300 text-slate-700 hover:bg-slate-50 transition-colors">
@@ -1265,9 +1292,10 @@ export default function CalendarioMantenimiento() {
             {COLEGIOS
               .filter(c => isAdmin || c.territorio === territorioAlcance)
               .map(c => {
-                const completados = completions.filter(comp => comp.colegio === c.colegio).length;
-                const pct = totalInstanciasMes > 0 ? Math.round((completados / totalInstanciasMes) * 100) : 0;
-                return { ...c, completados, pct };
+                const total = instanciasMesDe(c.colegio);
+                const completados = completions.filter(comp => comp.colegio === c.colegio && !noAplicaSet.has(`${c.colegio}|${comp.actividad_ref}`)).length;
+                const pct = total > 0 ? Math.round((completados / total) * 100) : 0;
+                return { ...c, completados, total, pct };
               })
               .sort((a, b) => a.pct - b.pct)
               .map(c => (
@@ -1288,7 +1316,7 @@ export default function CalendarioMantenimiento() {
                       </div>
                     </div>
                     <div className="w-28 shrink-0 text-right">
-                      <span className="text-sm font-bold text-slate-900">{c.completados}/{totalInstanciasMes}</span>
+                      <span className="text-sm font-bold text-slate-900">{c.completados}/{c.total}</span>
                       <span className="text-xs text-slate-400 ml-1.5">({c.pct}%)</span>
                     </div>
                     {colegioExpandido === c.colegio ? <ChevronUp className="w-4 h-4 text-slate-400 shrink-0" /> : <ChevronDown className="w-4 h-4 text-slate-400 shrink-0" />}
@@ -1820,6 +1848,11 @@ export default function CalendarioMantenimiento() {
 
       {/* Modal Gestionar personalizados */}
       {/* Modal Gestionar — todos los mantenimientos */}
+      {showAplicabilidad && isAdmin && (
+        <AplicabilidadColegios actividades={todasActividades} colegios={COLEGIOS} actividadRef={actividadRef}
+          colorCat={colorCat} onClose={() => setShowAplicabilidad(false)} />
+      )}
+
       {showGestion && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-sm p-4">
           <div className="bg-white rounded-xl shadow-2xl max-w-2xl w-full max-h-[90vh] overflow-hidden flex flex-col border border-slate-200">
@@ -2075,8 +2108,8 @@ export default function CalendarioMantenimiento() {
       {showConsulta && (() => {
         const hoy = new Date(); hoy.setHours(0, 0, 0, 0);
         const actFiltradas = consultaCategoriaFiltro
-          ? todasActividades.filter(a => a.categoria === consultaCategoriaFiltro)
-          : todasActividades;
+          ? actividadesVista.filter(a => a.categoria === consultaCategoriaFiltro)
+          : actividadesVista;
         const actSeleccionada = todasActividades.find(a => String(a.id) === consultaActividadId) ?? null;
         const proximasFechas = actSeleccionada ? calcularProximasFechas(actSeleccionada) : [];
 
