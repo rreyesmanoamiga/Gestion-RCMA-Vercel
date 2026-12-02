@@ -34,6 +34,7 @@ export interface Ctx {
   referencia: string; orientacion: 'p' | 'l';
   seccion?: string; // título de la sección en curso (para repetirlo si la tabla brinca de hoja)
 }
+export interface LogoAliado { img: string; formato: 'PNG' | 'JPEG'; proporcion: number }
 export interface KpiPdf { etiqueta: string; valor: string; color?: RGB; folio?: boolean }
 
 const fill = (d: jsPDF, c: RGB) => d.setFillColor(c[0], c[1], c[2]);
@@ -43,18 +44,20 @@ const ink = (d: jsPDF, c: RGB) => d.setTextColor(c[0], c[1], c[2]);
 /** Crea el documento con la franja institucional en la primera página */
 export async function crearPdfInstitucional(op: {
   titulo: string; subtitulo?: string; referencia: string; orientacion?: 'p' | 'l';
+  /** Logo de una institución aliada (p. ej. la ORS) en su propia tarjeta, junto al de Mano Amiga */
+  logoAliado?: LogoAliado;
 }): Promise<Ctx> {
   const { jsPDF: JsPDF } = await import('jspdf');
   const orientacion = op.orientacion ?? 'p';
   const doc = new JsPDF({ unit: 'mm', format: 'letter', orientation: orientacion });
   const W = doc.internal.pageSize.getWidth(), H = doc.internal.pageSize.getHeight();
   const ctx: Ctx = { doc, W, H, M: 14, y: 0, referencia: op.referencia, orientacion };
-  banda(ctx, op.titulo, op.subtitulo ?? '');
+  banda(ctx, op.titulo, op.subtitulo ?? '', op.logoAliado);
   return ctx;
 }
 
 /** Franja azul con corte azul medio / naranja y logo en tarjeta blanca */
-function banda(ctx: Ctx, titulo: string, subtitulo: string) {
+function banda(ctx: Ctx, titulo: string, subtitulo: string, aliado?: LogoAliado) {
   const { doc, W, M } = ctx;
   const h = 34;
   fill(doc, C.navy); doc.rect(0, 0, W, h, 'F');
@@ -64,17 +67,24 @@ function banda(ctx: Ctx, titulo: string, subtitulo: string) {
     pts.slice(1).map((p, i) => [p[0] - pts[i][0], p[1] - pts[i][1]]), pts[0][0], pts[0][1], [1, 1], 'F', true);
   fill(doc, C.mid); poly([[x1 + inc, 0], [x2 + inc, 0], [x2, h], [x1, h]]);
   fill(doc, C.orange); poly([[x2 + inc, 0], [W, 0], [W, h], [x2, h]]);
+  // Tarjetas de logos (Mano Amiga a la derecha; aliado a su izquierda)
+  const lw = 40, lh = lw * 128 / 420, lx = W - M - lw - 6, ly = 6;
+  const ah = lh + 1, aw = ah * (aliado?.proporcion ?? 1), ax = lx - 3 - (aw + 6);
+  const limite = (aliado ? Math.min(x1, ax) : x1) - M - 4;
   // Textos
   ink(doc, [203, 213, 225]); doc.setFont('helvetica', 'bold'); doc.setFontSize(6.5);
   doc.text('R E D   D E   C O L E G I O S   M A N O   A M I G A', M, 9);
   ink(doc, [255, 255, 255]); doc.setFontSize(15);
-  doc.text(titulo, M, 17, { maxWidth: x1 - M - 4 });
+  doc.text(titulo, M, 17, { maxWidth: limite });
   doc.setFont('helvetica', 'normal'); doc.setFontSize(8.5); ink(doc, [226, 232, 240]);
-  if (subtitulo) doc.text(doc.splitTextToSize(subtitulo, x1 - M - 4).slice(0, 2), M, 23);
+  if (subtitulo) doc.text(doc.splitTextToSize(subtitulo, limite).slice(0, 2), M, 23);
   // Logo en tarjeta blanca
-  const lw = 40, lh = lw * 128 / 420, lx = W - M - lw - 6, ly = 6;
   fill(doc, [255, 255, 255]); doc.roundedRect(lx, ly, lw + 6, lh + 5, 2.5, 2.5, 'F');
   try { doc.addImage(LOGO_MANO_AMIGA, 'PNG', lx + 3, ly + 2.5, lw, lh); } catch { /* sin logo */ }
+  if (aliado) {
+    fill(doc, [255, 255, 255]); doc.roundedRect(ax, ly, aw + 6, lh + 5, 2.5, 2.5, 'F');
+    try { doc.addImage(aliado.img, aliado.formato, ax + 3, ly + 2, aw, ah); } catch { /* sin logo */ }
+  }
   ctx.y = h;
 }
 

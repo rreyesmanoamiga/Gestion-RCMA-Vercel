@@ -10,6 +10,9 @@ import {
   type Celda as CeldaPdf,
 } from '@/lib/pdfInstitucional';
 import { COLEGIOS } from '@/lib/colegios';
+import { LOGO_ORS, LOGO_ORS_PROPORCION } from '@/lib/logoOrs';
+
+const ORS = { img: LOGO_ORS, formato: 'JPEG' as const, proporcion: LOGO_ORS_PROPORCION };
 import { encabezadoExcel, tablaExcel, descargarExcel, rellenoExcel, XL } from '@/lib/excelInstitucional';
 
 export type EstadoCelda = 'vig' | 'exp' | 'nov' | 'sd' | 'na';
@@ -184,6 +187,7 @@ export async function generarPDFSeguimientoCompliance(datos: DatosVigencias, car
   const ctx = await crearPdfInstitucional({
     titulo: 'Seguimiento de Vigencias Compliance',
     subtitulo: `Mesa de seguimiento Mano Amiga · ORS-SER · ${alcance} · Corte: ${corte} · Emitido el ${hoyMx()}`,
+    logoAliado: ORS,
     referencia: `CN-SEG-${(carga?.fecha_corte ?? '').slice(0, 10) || 'sin-corte'}`,
     orientacion: 'l',
   });
@@ -255,6 +259,7 @@ export async function generarPDFSeguimientoColegio(datos: DatosVigencias, colegi
   const ctx = await crearPdfInstitucional({
     titulo: `Seguimiento de Vigencias · ${nombreColegio(colegio)}`,
     subtitulo: `Mesa de seguimiento Mano Amiga · ORS-SER · Corte del compliance: ${fechaMx(carga?.fecha_corte)} · Emitido el ${hoyMx()}`,
+    logoAliado: ORS,
     referencia: `CN-SEG-${colegio.replace(/\s+/g, '')}`,
   });
   kpisPdf(ctx, [
