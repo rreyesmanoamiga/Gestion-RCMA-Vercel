@@ -30,7 +30,10 @@ const ESTILO: Record<Celda, { label: string; chip: string; cuadro: string }> = {
 const celdaDe = (vigente: string | null | undefined): Celda =>
   vigente === 'Si' ? 'vig' : vigente === 'Por expirar' ? 'exp' : 'nov';
 
-interface Concepto { id: string; nombre: string; materia: string; orden: number }
+interface Concepto { id: string; nombre: string; materia: string; orden: number; secciones: string[] | null; nombre_portal?: string | null }
+// Secciones del portal del compliance (la descarga masiva no la trae: se toma del concepto)
+const SECCIONES = ['Generales', 'Requisitos', 'Otros'] as const;
+const enSeccion = (c: Concepto, s: string) => (s === 'Otros' ? !c.secciones?.length : !!c.secciones?.includes(s));
 interface Doc { colegio: string; tipo_documento: string; estado: string; vigente: string | null; fecha_limite_recepcion: string | null; vigente_desde: string | null; vigente_hasta: string | null; año: number }
 interface Carga { id: string; archivo: string | null; fecha_corte: string; renglones: number; documentos: number; resumen: any; cargado_por: string | null; created_at: string }
 
@@ -43,6 +46,7 @@ export default function CumplimientoVigencias() {
   const puede = verTodo || !!soloColegio;
 
   const [materia, setMateria] = useState('');
+  const [seccion, setSeccion] = useState('');
   const [vista, setVista] = useState<'lista' | 'matriz'>('lista');
   const [abierto, setAbierto] = useState<string | null>(null);
   const [showCarga, setShowCarga] = useState(false);
@@ -51,7 +55,7 @@ export default function CumplimientoVigencias() {
   const { data: conceptos = [] } = useQuery({
     queryKey: ['cn_vig_conceptos'], enabled: puede,
     queryFn: async () => {
-      const { data, error } = await supabase.from('compliance_conceptos').select('id, nombre, materia, orden').eq('activo', true).order('orden');
+      const { data, error } = await supabase.from('compliance_conceptos').select('id, nombre, materia, orden, secciones, nombre_portal').eq('activo', true).order('orden');
       if (error) throw error; return (data ?? []) as Concepto[];
     },
   });
@@ -96,7 +100,8 @@ export default function CumplimientoVigencias() {
     return m;
   }, [docs, excepciones, conceptos, colegios]);
 
-  const conceptosVista = conceptos.filter(c => !materia || c.materia === materia);
+  const conceptosVista = conceptos.filter(c => (!materia || c.materia === materia) && (!seccion || enSeccion(c, seccion)));
+  const hayOtros = conceptos.some(c => !c.secciones?.length);
   const filas = useMemo(() => colegios.map(col => {
     const t: Record<Celda, number> = { vig: 0, exp: 0, nov: 0, sd: 0, na: 0 };
     conceptosVista.forEach(c => { t[celdas.get(`${col.colegio}|${c.id}`)?.s ?? 'sd']++; });
@@ -175,6 +180,14 @@ export default function CumplimientoVigencias() {
                 ))}
               </div>
             )}
+            <div className="flex gap-1" title="Secciones del portal del compliance">
+              {(['', ...SECCIONES.filter(x => x !== 'Otros' || hayOtros)] as string[]).map(sx => (
+                <button key={sx || 'todas'} onClick={() => setSeccion(sx)}
+                  className={`px-3 py-1.5 rounded-full text-xs font-bold ${seccion === sx ? 'bg-[#E87722] text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}`}>
+                  {sx === '' ? 'Todas' : sx === 'Otros' ? 'Otros' : sx} {sx && <span className="opacity-70 font-semibold">{conceptos.filter(c => enSeccion(c, sx)).length}</span>}
+                </button>
+              ))}
+            </div>
             <select value={materia} onChange={e => setMateria(e.target.value)} className="text-xs font-bold border border-slate-200 rounded-full px-3 py-1.5 bg-white text-slate-600">
               <option value="">Todas las materias</option>
               {materias.map(m => <option key={m}>{m}</option>)}
@@ -188,7 +201,7 @@ export default function CumplimientoVigencias() {
           <div className="overflow-auto p-4">
             <table className="text-[11px] border-separate border-spacing-0.5">
               <thead>
-                <tr><th />{materias.filter(m => !materia || m === materia).map(m => {
+                <tr><th />{materias.filter(m => (!materia || m === materia) && conceptosVista.some(c => c.materia === m)).map(m => {
                   const n = conceptosVista.filter(c => c.materia === m).length;
                   return <th key={m} colSpan={n} className="bg-[#1F4E79] text-white font-bold text-[10px] px-1 py-1 rounded">{m}</th>;
                 })}</tr>
@@ -249,7 +262,7 @@ export default function CumplimientoVigencias() {
                           </tr>
                         </thead>
                         <tbody>
-                          {materias.filter(m => !materia || m === materia).map(m => (
+                          {materias.filter(m => (!materia || m === materia) && conceptosVista.some(c => c.materia === m)).map(m => (
                             <React.Fragment key={m}>
                               <tr><td colSpan={6} className="pt-3 pb-1 text-[10px] font-bold uppercase tracking-wide text-slate-500 bg-slate-50 px-2">{m}</td></tr>
                               {conceptosVista.filter(c => c.materia === m).map(c => {
@@ -257,7 +270,12 @@ export default function CumplimientoVigencias() {
                                 const gris = x.s === 'sd' || x.s === 'na';
                                 return (
                                   <tr key={c.id} className={`border-b border-slate-50 ${gris ? 'text-slate-400' : 'text-slate-700'}`}>
-                                    <td className="py-1.5 pr-2">{c.nombre}</td>
+                                    <td className="py-1.5 pr-2" title={c.nombre_portal ? `En el portal: ${c.nombre_portal}` : undefined}>
+                                      {c.nombre}
+                                      {!seccion && (c.secciones?.length ? c.secciones : ['Otros']).map(sx => (
+                                        <span key={sx} className="ml-1.5 inline-block text-[9px] font-bold px-1.5 py-px rounded bg-orange-50 text-[#E87722] align-middle">{sx === 'Generales' ? 'GRAL' : sx === 'Requisitos' ? 'REQ' : 'OTRO'}</span>
+                                      ))}
+                                    </td>
                                     <td className="py-1.5 pr-2"><span className={`inline-block text-[10px] font-bold px-2 py-0.5 rounded-full border ${ESTILO[x.s].chip}`}>{ESTILO[x.s].label}</span></td>
                                     <td className="py-1.5 pr-2">{x.d?.estado ?? '—'}</td>
                                     <td className="py-1.5 pr-2">{x.d?.vigente_desde ? formatFecha(x.d.vigente_desde) : '—'}</td>

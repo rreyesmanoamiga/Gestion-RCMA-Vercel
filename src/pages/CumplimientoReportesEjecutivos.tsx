@@ -28,7 +28,7 @@ export default function CumplimientoReportesEjecutivos() {
     queryKey: ['cn_reportes_vigencias'], enabled: puede,
     queryFn: async () => {
       const [con, exc, docs, cargas] = await Promise.all([
-        supabase.from('compliance_conceptos').select('id, nombre, materia, orden').eq('activo', true).order('orden'),
+        supabase.from('compliance_conceptos').select('id, nombre, materia, orden, secciones').eq('activo', true).order('orden'),
         supabase.from('compliance_excepciones').select('colegio, concepto_id'),
         supabase.from('compliance_documentos').select('colegio, tipo_documento, estado, vigente, vigente_hasta').eq('activo', true).range(0, 4999),
         supabase.from('compliance_cargas').select('archivo, fecha_corte, created_at').order('created_at', { ascending: false }).limit(1),

@@ -16,7 +16,7 @@ const ORS = { img: LOGO_ORS, formato: 'JPEG' as const, proporcion: LOGO_ORS_PROP
 import { encabezadoExcel, tablaExcel, descargarExcel, rellenoExcel, XL } from '@/lib/excelInstitucional';
 
 export type EstadoCelda = 'vig' | 'exp' | 'nov' | 'sd' | 'na';
-export interface ConceptoV { id: string; nombre: string; materia: string }
+export interface ConceptoV { id: string; nombre: string; materia: string; secciones?: string[] | null }
 export interface DocV { colegio: string; tipo_documento: string; vigente: string; vigente_hasta: string | null; estado?: string }
 export interface CargaV { archivo?: string; fecha_corte?: string | null; created_at?: string }
 export interface Conteo { vig: number; exp: number; nov: number; sd: number; na: number }
@@ -70,6 +70,37 @@ function porMateria(datos: DatosVigencias, colegios: string[]) {
   }
   return [...m.entries()].map(([materia, t]) => ({ materia, t, pct: pctDe(t) }));
 }
+// ── Secciones del portal del compliance (Generales / Requisitos) ──
+// Tres conceptos están en ambas secciones: cuentan en las dos, pero una sola vez en el total.
+export const SECCIONES_PORTAL = ['Generales', 'Requisitos', 'Otros'] as const;
+export const enSeccion = (c: ConceptoV, s: string) => (s === 'Otros' ? !c.secciones?.length : !!c.secciones?.includes(s));
+export const etiquetaSeccion = (c: ConceptoV) => (c.secciones?.length ? c.secciones.join(' y ') : 'Otros');
+const ordenSeccion = (c: ConceptoV) => (c.secciones?.[0] === 'Generales' ? 0 : c.secciones?.length ? 1 : 2);
+const nombreSeccion = (s: string) => (s === 'Otros' ? 'Otros (solo sistema)' : s);
+function porSeccion(datos: DatosVigencias, colegios: string[]) {
+  return SECCIONES_PORTAL.map(s => {
+    const cs = datos.conceptos.filter(c => enSeccion(c, s));
+    const t = vacio();
+    cs.forEach(c => colegios.forEach(col => { t[datos.celda(col, c.id).s]++; }));
+    return { seccion: `${nombreSeccion(s)} (${cs.length})`, n: cs.length, t, pct: pctDe(t) };
+  }).filter(x => x.n > 0);
+}
+/** Agrupa nombres por sección: "GENERALES: a · b" / "REQUISITOS: c" */
+function listaPorSeccion(items: { c: ConceptoV; txt: string }[]) {
+  return SECCIONES_PORTAL.map(s => {
+    const xs = items.filter(i => (s === 'Otros' ? !i.c.secciones?.length : i.c.secciones?.[0] === s));
+    return xs.length ? `${nombreSeccion(s).toUpperCase()}: ${xs.map(i => i.txt).join(' · ')}` : '';
+  }).filter(Boolean).join('\n');
+}
+const filaSeccionCompacta = (m: { seccion: string; t: Conteo; pct: number }): (CeldaPdf | string)[] => {
+  const base = m.t.vig + m.t.exp + m.t.nov;
+  return [{ v: m.seccion, bold: true }, { v: String(m.t.vig), color: C.verde }, { v: String(m.t.exp), color: C.ambar },
+    { v: String(m.t.nov), color: C.rojo }, { v: String(m.t.sd), color: C.gris },
+    base ? { v: '', barra: { pct: m.pct, color: colorPct(m.pct) } } : { v: 'sin dato en el compliance', color: C.gris },
+    base ? { v: `${m.pct}%`, bold: true, color: colorPct(m.pct) } : { v: '—', color: C.gris }];
+};
+const NOTA_SECCIONES = 'Secciones del portal del compliance. Autorización / Nombramiento del Director, CCT y Estudio de Factibilidad Educativa aparecen en ambas.';
+
 const filaConteo = (nombre: string, t: Conteo, pct: number, extra: string[] = []): (CeldaPdf | string)[] => t.vig + t.exp + t.nov === 0 ? [
   { v: nombre, bold: true }, ...extra, '0', '0', '0', { v: String(t.sd), color: C.gris },
   { v: 'sin dato en el compliance', color: C.gris }, { v: '—', color: C.gris },
@@ -107,28 +138,33 @@ export async function generarPDFVigenciasGeneral(datos: DatosVigencias, carga?: 
   tablaPdf(ctx, [{ t: 'Colegio', w: 22 }, { t: 'Territorio', w: 11 }, ...COLS_CONTEO],
     datos.filas.map(f => filaConteo(nombreColegio(f.colegio), f.t, f.pct, [f.territorio])));
 
+  const secs = porSeccion(datos, datos.filas.map(f => f.colegio));
+  seccionPdf(ctx, 'Cumplimiento por sección del portal', altoTabla(secs.length) + 6);
+  tablaPdf(ctx, [{ t: 'Sección', w: 33 }, ...COLS_CONTEO], secs.map(m => filaConteo(m.seccion, m.t, m.pct)));
+  textoPdf(ctx, NOTA_SECCIONES, { tam: 7, color: C.muted, italic: true });
+
   seccionPdf(ctx, 'Cumplimiento por materia', altoTabla(new Set(datos.conceptos.map(c => c.materia)).size));
   tablaPdf(ctx, [{ t: 'Materia', w: 33 }, ...COLS_CONTEO],
     porMateria(datos, datos.filas.map(f => f.colegio)).sort((a, b) => a.pct - b.pct).map(m => filaConteo(m.materia, m.t, m.pct)));
 
-  const porExpirar: { col: string; con: string; hasta: string | null }[] = [];
+  const porExpirar: { col: string; con: string; sec: string; hasta: string | null }[] = [];
   const noVig = new Map<string, string[]>();
   for (const f of datos.filas) for (const c of datos.conceptos) {
     const x = datos.celda(f.colegio, c.id);
-    if (x.s === 'exp') porExpirar.push({ col: f.colegio, con: c.nombre, hasta: x.d?.vigente_hasta ?? null });
+    if (x.s === 'exp') porExpirar.push({ col: f.colegio, con: c.nombre, sec: etiquetaSeccion(c), hasta: x.d?.vigente_hasta ?? null });
     if (x.s === 'nov') noVig.set(c.nombre, [...(noVig.get(c.nombre) ?? []), nombreColegio(f.colegio)]);
   }
   if (porExpirar.length) {
     seccionPdf(ctx, `Documentos por expirar (${porExpirar.length})`, altoTabla(porExpirar.length));
-    tablaPdf(ctx, [{ t: 'Vence', w: 10 }, { t: 'Colegio', w: 18 }, { t: 'Documento', w: 52 }],
+    tablaPdf(ctx, [{ t: 'Vence', w: 10 }, { t: 'Colegio', w: 10 }, { t: 'Documento', w: 50 }, { t: 'Sección', w: 15 }],
       porExpirar.sort((a, b) => (a.hasta ?? '9').localeCompare(b.hasta ?? '9'))
-        .map(p => [{ v: fechaMx(p.hasta), bold: true, color: C.ambar }, nombreColegio(p.col), p.con]));
+        .map(p => [{ v: fechaMx(p.hasta), bold: true, color: C.ambar }, nombreColegio(p.col), p.con, { v: p.sec, color: C.muted }]));
   }
   if (noVig.size) {
     seccionPdf(ctx, 'Documentos no vigentes — en cuántos colegios');
     tablaPdf(ctx, [{ t: 'Documento', w: 40 }, { t: 'Colegios', w: 7, align: 'center' }, { t: 'Cuáles', w: 53 }],
       [...noVig.entries()].sort((a, b) => b[1].length - a[1].length)
-        .map(([con, cols]) => [con, { v: String(cols.length), bold: true, color: C.rojo }, cols.join(', ')]), { tam: 7 });
+        .map(([con, cols]) => [con, { v: String(cols.length), bold: true, color: C.rojo }, cols.join(', ')]), { tam: 7, ajustar: true });
   }
   cerrarPdf(ctx);
   ctx.doc.save(`Reporte_General_Vigencias_CN_${carga?.fecha_corte ?? 'corte'}.pdf`);
@@ -203,11 +239,11 @@ export async function generarPDFSeguimientoCompliance(datos: DatosVigencias, car
 
   // Por colegio: conteos + el vencimiento más próximo
   const detalle = datos.filas.map(f => {
-    const nov: string[] = [], exp: { con: string; hasta: string | null }[] = [];
+    const nov: { c: ConceptoV; txt: string }[] = [], exp: { c: ConceptoV; con: string; hasta: string | null }[] = [];
     for (const c of datos.conceptos) {
       const x = datos.celda(f.colegio, c.id);
-      if (x.s === 'nov') nov.push(c.nombre);
-      if (x.s === 'exp') exp.push({ con: c.nombre, hasta: x.d?.vigente_hasta ?? null });
+      if (x.s === 'nov') nov.push({ c, txt: c.nombre });
+      if (x.s === 'exp') exp.push({ c, con: c.nombre, hasta: x.d?.vigente_hasta ?? null });
     }
     exp.sort((a, b) => (a.hasta ?? '9').localeCompare(b.hasta ?? '9'));
     return { f, nov, exp };
@@ -224,6 +260,13 @@ export async function generarPDFSeguimientoCompliance(datos: DatosVigencias, car
     f.base ? { v: `${f.pct}%`, bold: true, color: colorPct(f.pct) } : { v: '—', color: C.gris },
     exp[0] ? { v: `${fechaMx(exp[0].hasta)} · ${exp[0].con}${exp.length > 1 ? ` (+${exp.length - 1})` : ''}`, color: C.ambar } : { v: '—', color: C.gris },
   ]), { alto: 5.2, tam: 7 });
+
+  const secsG = porSeccion(datos, datos.filas.map(f => f.colegio));
+  seccionPdf(ctx, 'Avance por sección del portal', altoTabla(secsG.length, 5.2));
+  tablaPdf(ctx, [
+    { t: 'Sección', w: 22 }, { t: 'Vig.', w: 6, align: 'center' }, { t: 'Por exp.', w: 7, align: 'center' },
+    { t: 'No vig.', w: 7, align: 'center' }, { t: 'S/D', w: 6, align: 'center' }, { t: 'Avance', w: 40 }, { t: '%', w: 6, align: 'right' },
+  ], secsG.map(filaSeccionCompacta), { alto: 5.2, tam: 7 });
 
   seccionPdf(ctx, 'Avance por materia', altoTabla(new Set(datos.conceptos.map(c => c.materia)).size, 5.2));
   tablaPdf(ctx, [
@@ -243,8 +286,8 @@ export async function generarPDFSeguimientoCompliance(datos: DatosVigencias, car
   tablaPdf(ctx, [{ t: 'Colegio', w: 8 }, { t: 'No vigentes', w: 56 }, { t: 'Por expirar (vence)', w: 36 }],
     conPend.map(({ f, nov, exp }) => [
       { v: `${nombreColegio(f.colegio)}\n${f.pct}%`, bold: true, color: colorPct(f.pct) },
-      { v: nov.length ? nov.join(' · ') : '—', color: nov.length ? C.ink : C.gris },
-      { v: exp.length ? exp.map(e => `${e.con} (${fechaMx(e.hasta)})`).join(' · ') : '—', color: exp.length ? C.ambar : C.gris },
+      { v: nov.length ? listaPorSeccion(nov) : '—', color: nov.length ? C.ink : C.gris },
+      { v: exp.length ? listaPorSeccion(exp.map(e => ({ c: e.c, txt: `${e.con} (${fechaMx(e.hasta)})` }))) : '—', color: exp.length ? C.ambar : C.gris },
     ]), { tam: 6.6, ajustar: true });
   cerrarPdf(ctx);
   ctx.doc.save(`Seguimiento_Vigencias_Compliance_${carga?.fecha_corte ?? 'corte'}.pdf`);
@@ -349,35 +392,35 @@ export async function generarExcelVigencias(datos: DatosVigencias, carga?: Carga
   // Matriz
   const wsM = wb.addWorksheet('Matriz');
   const cols = datos.filas.map(x => x.colegio).sort();
-  f = encabezadoExcel(wb, wsM, 'Vigencias de Cumplimiento — Matriz', sub, cols.length + 2);
-  tablaExcel(wsM, f, [{ t: 'Materia', w: 18 }, { t: 'Documento', w: 46 }, ...cols.map(c => ({ t: nombreColegio(c), w: 7 }))],
-    datos.conceptos.map(c => [c.materia, c.nombre, ...cols.map(col => ETIQUETA[datos.celda(col, c.id).s])]),
+  f = encabezadoExcel(wb, wsM, 'Vigencias de Cumplimiento — Matriz', sub, cols.length + 3);
+  tablaExcel(wsM, f, [{ t: 'Sección', w: 14 }, { t: 'Materia', w: 18 }, { t: 'Documento', w: 46 }, ...cols.map(c => ({ t: nombreColegio(c), w: 7 }))],
+    [...datos.conceptos].sort((a, b) => ordenSeccion(a) - ordenSeccion(b)).map(c => [etiquetaSeccion(c), c.materia, c.nombre, ...cols.map(col => ETIQUETA[datos.celda(col, c.id).s])]),
     (cel, r, c) => {
-      if (c < 2) return;
+      if (c < 3) return;
       const k = (Object.keys(ETIQUETA) as EstadoCelda[]).find(e => ETIQUETA[e] === cel.value) ?? 'sd';
       cel.fill = rellenoExcel(TONO[k][0]); cel.font = { name: 'Calibri', size: 8, bold: true, color: { argb: TONO[k][1] } };
       cel.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
     });
-  wsM.views = [{ showGridLines: false, state: 'frozen', ySplit: f, xSplit: 2 }];
+  wsM.views = [{ showGridLines: false, state: 'frozen', ySplit: f, xSplit: 3 }];
 
   // Detalle
   const wsD = wb.addWorksheet('Detalle');
-  f = encabezadoExcel(wb, wsD, 'Vigencias de Cumplimiento — Detalle', sub, 7);
+  f = encabezadoExcel(wb, wsD, 'Vigencias de Cumplimiento — Detalle', sub, 8);
   const det: (string | null)[][] = [];
   for (const x of [...datos.filas].sort((a, b) => a.colegio.localeCompare(b.colegio)))
     for (const c of datos.conceptos) {
       const k = datos.celda(x.colegio, c.id);
-      det.push([x.colegio, x.territorio, c.materia, c.nombre, ETIQUETA[k.s], fechaMx(k.d?.vigente_hasta), k.d?.estado ?? '']);
+      det.push([x.colegio, x.territorio, etiquetaSeccion(c), c.materia, c.nombre, ETIQUETA[k.s], fechaMx(k.d?.vigente_hasta), k.d?.estado ?? '']);
     }
   tablaExcel(wsD, f, [
-    { t: 'Colegio', w: 12 }, { t: 'Territorio', w: 12 }, { t: 'Materia', w: 18 }, { t: 'Documento', w: 50 },
+    { t: 'Colegio', w: 12 }, { t: 'Territorio', w: 12 }, { t: 'Sección', w: 14 }, { t: 'Materia', w: 18 }, { t: 'Documento', w: 50 },
     { t: 'Vigencia', w: 13 }, { t: 'Vigente hasta', w: 14 }, { t: 'Estado en compliance', w: 18 },
   ], det, (cel, _r, c) => {
-    if (c === 4) {
+    if (c === 5) {
       const k = (Object.keys(ETIQUETA) as EstadoCelda[]).find(e => ETIQUETA[e] === cel.value) ?? 'sd';
       cel.font = { name: 'Calibri', size: 10, bold: true, color: { argb: TONO[k][1] } };
     }
-    if (c >= 4) cel.alignment = { horizontal: 'center', vertical: 'middle' };
+    if (c >= 5) cel.alignment = { horizontal: 'center', vertical: 'middle' };
   });
 
   await descargarExcel(wb, `Vigencias_CN_${carga?.fecha_corte ?? 'corte'}.xlsx`);
