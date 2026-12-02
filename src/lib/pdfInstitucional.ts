@@ -32,6 +32,7 @@ export const colorPct = (p: number): RGB => (p >= 80 ? C.verde : p >= 50 ? C.amb
 export interface Ctx {
   doc: jsPDF; W: number; H: number; M: number; y: number;
   referencia: string; orientacion: 'p' | 'l';
+  seccion?: string; // título de la sección en curso (para repetirlo si la tabla brinca de hoja)
 }
 export interface KpiPdf { etiqueta: string; valor: string; color?: RGB; folio?: boolean }
 
@@ -102,15 +103,28 @@ export function asegurar(ctx: Ctx, alto: number): boolean {
   return true;
 }
 
-/** Encabezado de sección: gris con barra naranja a la izquierda */
-export function seccionPdf(ctx: Ctx, titulo: string) {
-  asegurar(ctx, 16);
+/** Alto aproximado (mm) de una tabla de n renglones — para decidir saltos de página */
+export const altoTabla = (n: number, alto = 6.4) => 6.4 + n * alto + 4;
+
+function barraSeccion(ctx: Ctx, titulo: string) {
   const { doc, W, M } = ctx;
   fill(doc, C.fondo); doc.roundedRect(M, ctx.y, W - 2 * M, 7, 1.5, 1.5, 'F');
   fill(doc, C.orange); doc.rect(M, ctx.y, 1.3, 7, 'F');
   ink(doc, C.navy); doc.setFont('helvetica', 'bold'); doc.setFontSize(8);
   doc.text(titulo.toUpperCase(), M + 4, ctx.y + 4.8);
   ctx.y += 8.5;
+}
+
+/** Encabezado de sección: gris con barra naranja a la izquierda.
+ *  altoContenido (mm): si la sección completa cabe en una hoja nueva pero no en lo que queda,
+ *  se pasa entera a la siguiente hoja; si no, al menos baja con el encabezado y unos renglones. */
+export function seccionPdf(ctx: Ctx, titulo: string, altoContenido?: number) {
+  const disponible = ctx.H - 16 - ctx.y, hojaNueva = ctx.H - 16 - 14;
+  const total = 8.5 + (altoContenido ?? 0);
+  if (altoContenido && total > disponible && total <= hojaNueva) asegurar(ctx, ctx.H);
+  else asegurar(ctx, 32);
+  ctx.seccion = titulo;
+  barraSeccion(ctx, titulo);
 }
 
 /** Bloque de datos (etiqueta pequeña gris + valor), en N columnas */
@@ -173,7 +187,7 @@ export function tablaPdf(ctx: Ctx, columnas: Columna[], filas: (Celda | string)[
     });
     const n = Math.max(1, ...lineas.map(l => l.length));
     const rh = n === 1 ? rhBase : n * interlinea + 2.6;
-    if (asegurar(ctx, rh)) encabezado();
+    if (asegurar(ctx, rh)) { if (ctx.seccion) barraSeccion(ctx, `${ctx.seccion} (continuación)`); encabezado(); }
     if (r % 2 === 1) { fill(doc, [248, 250, 252]); doc.rect(M, ctx.y, ancho, rh, 'F'); }
     let x = M;
     fila.forEach((cel, i) => {

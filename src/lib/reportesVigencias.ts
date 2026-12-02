@@ -6,7 +6,7 @@
 // Formato institucional "Ejecutivo" (igual al Ticket MAS / Solicitud).
 // ============================================================================
 import {
-  C, colorPct, crearPdfInstitucional, kpisPdf, seccionPdf, tablaPdf, textoPdf, datosPdf, cerrarPdf,
+  C, colorPct, altoTabla, crearPdfInstitucional, kpisPdf, seccionPdf, tablaPdf, textoPdf, datosPdf, cerrarPdf,
   type Celda as CeldaPdf,
 } from '@/lib/pdfInstitucional';
 import { COLEGIOS } from '@/lib/colegios';
@@ -104,7 +104,7 @@ export async function generarPDFVigenciasGeneral(datos: DatosVigencias, carga?: 
   tablaPdf(ctx, [{ t: 'Colegio', w: 22 }, { t: 'Territorio', w: 11 }, ...COLS_CONTEO],
     datos.filas.map(f => filaConteo(nombreColegio(f.colegio), f.t, f.pct, [f.territorio])));
 
-  seccionPdf(ctx, 'Cumplimiento por materia');
+  seccionPdf(ctx, 'Cumplimiento por materia', altoTabla(new Set(datos.conceptos.map(c => c.materia)).size));
   tablaPdf(ctx, [{ t: 'Materia', w: 33 }, ...COLS_CONTEO],
     porMateria(datos, datos.filas.map(f => f.colegio)).sort((a, b) => a.pct - b.pct).map(m => filaConteo(m.materia, m.t, m.pct)));
 
@@ -116,7 +116,7 @@ export async function generarPDFVigenciasGeneral(datos: DatosVigencias, carga?: 
     if (x.s === 'nov') noVig.set(c.nombre, [...(noVig.get(c.nombre) ?? []), nombreColegio(f.colegio)]);
   }
   if (porExpirar.length) {
-    seccionPdf(ctx, `Documentos por expirar (${porExpirar.length})`);
+    seccionPdf(ctx, `Documentos por expirar (${porExpirar.length})`, altoTabla(porExpirar.length));
     tablaPdf(ctx, [{ t: 'Vence', w: 10 }, { t: 'Colegio', w: 18 }, { t: 'Documento', w: 52 }],
       porExpirar.sort((a, b) => (a.hasta ?? '9').localeCompare(b.hasta ?? '9'))
         .map(p => [{ v: fechaMx(p.hasta), bold: true, color: C.ambar }, nombreColegio(p.col), p.con]));
@@ -156,7 +156,7 @@ export async function generarPDFVigenciasColegio(datos: DatosVigencias, colegio:
   for (const m of [...new Set(datos.conceptos.map(c => c.materia))]) {
     const items = datos.conceptos.filter(c => c.materia === m).map(c => ({ c, x: datos.celda(colegio, c.id) }))
       .sort((a, b) => orden[a.x.s] - orden[b.x.s]);
-    seccionPdf(ctx, m);
+    seccionPdf(ctx, m, altoTabla(items.length));
     tablaPdf(ctx, [{ t: 'Documento', w: 58 }, { t: 'Estado', w: 14 }, { t: 'Vigente hasta', w: 13 }],
       items.map(({ c, x }) => [c.nombre, { v: ETQ[x.s][0], bold: true, color: ETQ[x.s][1] }, fechaMx(x.d?.vigente_hasta)]));
   }
@@ -165,11 +165,11 @@ export async function generarPDFVigenciasColegio(datos: DatosVigencias, colegio:
   const noVig = todos.filter(i => i.x.s === 'nov');
   const porExp = todos.filter(i => i.x.s === 'exp')
     .sort((a, b) => (a.x.d?.vigente_hasta ?? '9').localeCompare(b.x.d?.vigente_hasta ?? '9'));
-  seccionPdf(ctx, `Concentrado · No vigentes (${noVig.length})`);
+  seccionPdf(ctx, `Concentrado · No vigentes (${noVig.length})`, altoTabla(noVig.length, 6.4));
   if (noVig.length) tablaPdf(ctx, [{ t: 'Documento', w: 52 }, { t: 'Materia', w: 20 }, { t: 'Vigente hasta', w: 13 }],
     noVig.map(({ c, x }) => [{ v: c.nombre, bold: true }, c.materia, { v: fechaMx(x.d?.vigente_hasta), color: C.rojo }]));
   else textoPdf(ctx, 'Sin documentos no vigentes.', { color: C.muted, italic: true });
-  seccionPdf(ctx, `Concentrado · Por expirar (${porExp.length})`);
+  seccionPdf(ctx, `Concentrado · Por expirar (${porExp.length})`, altoTabla(porExp.length, 6.4));
   if (porExp.length) tablaPdf(ctx, [{ t: 'Documento', w: 52 }, { t: 'Materia', w: 20 }, { t: 'Vence', w: 13 }],
     porExp.map(({ c, x }) => [{ v: c.nombre, bold: true }, c.materia, { v: fechaMx(x.d?.vigente_hasta), bold: true, color: C.ambar }]));
   else textoPdf(ctx, 'Sin documentos por expirar.', { color: C.muted, italic: true });
@@ -221,7 +221,7 @@ export async function generarPDFSeguimientoCompliance(datos: DatosVigencias, car
     exp[0] ? { v: `${fechaMx(exp[0].hasta)} · ${exp[0].con}${exp.length > 1 ? ` (+${exp.length - 1})` : ''}`, color: C.ambar } : { v: '—', color: C.gris },
   ]), { alto: 5.2, tam: 7 });
 
-  seccionPdf(ctx, 'Avance por materia');
+  seccionPdf(ctx, 'Avance por materia', altoTabla(new Set(datos.conceptos.map(c => c.materia)).size, 5.2));
   tablaPdf(ctx, [
     { t: 'Materia', w: 22 }, { t: 'Vig.', w: 6, align: 'center' }, { t: 'Por exp.', w: 7, align: 'center' },
     { t: 'No vig.', w: 7, align: 'center' }, { t: 'S/D', w: 6, align: 'center' }, { t: 'Avance', w: 40 }, { t: '%', w: 6, align: 'right' },
@@ -272,7 +272,7 @@ export async function generarPDFSeguimientoColegio(datos: DatosVigencias, colegi
   ], 4);
 
   // Avance por materia del colegio
-  seccionPdf(ctx, 'Avance por materia');
+  seccionPdf(ctx, 'Avance por materia', altoTabla(new Set(datos.conceptos.map(c => c.materia)).size, 5.2));
   tablaPdf(ctx, [
     { t: 'Materia', w: 24 }, { t: 'Vig.', w: 6, align: 'center' }, { t: 'Por exp.', w: 7, align: 'center' },
     { t: 'No vig.', w: 7, align: 'center' }, { t: 'S/D', w: 6, align: 'center' }, { t: 'Avance', w: 30 }, { t: '%', w: 7, align: 'right' },
@@ -289,14 +289,20 @@ export async function generarPDFSeguimientoColegio(datos: DatosVigencias, colegi
   const noVig = todos.filter(i => i.x.s === 'nov');
   const porExp = todos.filter(i => i.x.s === 'exp')
     .sort((a, b) => (a.x.d?.vigente_hasta ?? '9').localeCompare(b.x.d?.vigente_hasta ?? '9'));
-  seccionPdf(ctx, `Concentrado · No vigentes (${noVig.length})`);
+  seccionPdf(ctx, `Concentrado · No vigentes (${noVig.length})`, altoTabla(noVig.length, 5.2));
   if (noVig.length) tablaPdf(ctx, [{ t: 'Documento', w: 56 }, { t: 'Materia', w: 22 }, { t: 'Vigente hasta', w: 12 }],
     noVig.map(({ c, x }) => [{ v: c.nombre, bold: true }, c.materia, { v: fechaMx(x.d?.vigente_hasta), color: C.rojo }]), { alto: 5.2, tam: 7 });
   else textoPdf(ctx, 'Sin documentos no vigentes.', { color: C.muted, italic: true });
-  seccionPdf(ctx, `Concentrado · Por expirar (${porExp.length})`);
+  seccionPdf(ctx, `Concentrado · Por expirar (${porExp.length})`, altoTabla(porExp.length, 5.2));
   if (porExp.length) tablaPdf(ctx, [{ t: 'Documento', w: 56 }, { t: 'Materia', w: 22 }, { t: 'Vence', w: 12 }],
     porExp.map(({ c, x }) => [{ v: c.nombre, bold: true }, c.materia, { v: fechaMx(x.d?.vigente_hasta), bold: true, color: C.ambar }]), { alto: 5.2, tam: 7 });
   else textoPdf(ctx, 'Sin documentos por expirar.', { color: C.muted, italic: true });
+  const vig = todos.filter(i => i.x.s === 'vig')
+    .sort((a, b) => (a.x.d?.vigente_hasta ?? '9').localeCompare(b.x.d?.vigente_hasta ?? '9'));
+  seccionPdf(ctx, `Concentrado · Vigentes (${vig.length})`, altoTabla(vig.length, 5.2));
+  if (vig.length) tablaPdf(ctx, [{ t: 'Documento', w: 56 }, { t: 'Materia', w: 22 }, { t: 'Vigente hasta', w: 12 }],
+    vig.map(({ c, x }) => [{ v: c.nombre, bold: true }, c.materia, { v: x.d?.vigente_hasta ? fechaMx(x.d.vigente_hasta) : 'Sin vencimiento', color: C.verde }]), { alto: 5.2, tam: 7 });
+  else textoPdf(ctx, 'Sin documentos vigentes.', { color: C.muted, italic: true });
   cerrarPdf(ctx);
   ctx.doc.save(`Seguimiento_Vigencias_Compliance_${colegio.replace(/\s+/g, '_')}_${carga?.fecha_corte ?? ''}.pdf`);
   return ctx.doc;
