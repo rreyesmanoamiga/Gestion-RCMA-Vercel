@@ -1185,8 +1185,9 @@ export default function CalendarioMantenimiento() {
                   <div className="space-y-0.5">
                     {acts.slice(0, 3).map((act, idx) => (
                       <div key={idx} className="text-[10px] font-medium px-1 py-0.5 rounded truncate"
-                        style={{ backgroundColor: isSel ? 'rgba(255,255,255,0.15)' : colorCat(act.categoria) + '22', color: isSel ? 'white' : colorCat(act.categoria) }}>
-                        {act.actividad}
+                        style={{ backgroundColor: isSel ? 'rgba(255,255,255,0.15)' : colorCat(act.categoria) + '22', color: isSel ? 'white' : colorCat(act.categoria) }}
+                        title={requiereFoto(act) ? `${act.actividad} · requiere foto de evidencia` : act.actividad}>
+                        {requiereFoto(act) && <Camera className="inline w-2.5 h-2.5 mr-0.5 -mt-0.5" />}{act.actividad}
                       </div>
                     ))}
                     {acts.length > 3 && <div className={`text-[10px] font-bold ${isSel ? 'text-slate-300' : 'text-slate-400'}`}>+{acts.length - 3} mas</div>}
@@ -1218,7 +1219,7 @@ export default function CalendarioMantenimiento() {
                     <div key={idx} className="flex items-center gap-3 p-2 rounded-lg bg-slate-50">
                       <div className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: colorCat(act.categoria) }} />
                       <div className="min-w-0 flex-1">
-                        <p className="text-sm font-semibold text-slate-800 truncate">{act.actividad}{act.esPersonalizada && <span className="ml-1 text-[9px] font-bold px-1.5 py-0.5 bg-slate-200 text-slate-500 rounded-full">CUSTOM</span>}</p>
+                        <p className="text-sm font-semibold text-slate-800 truncate">{act.actividad} {requiereFoto(act) && <span title="Requiere foto de evidencia" className="inline-flex align-middle"><Camera className="w-3.5 h-3.5 text-slate-500" /></span>}{act.esPersonalizada && <span className="ml-1 text-[9px] font-bold px-1.5 py-0.5 bg-slate-200 text-slate-500 rounded-full">CUSTOM</span>}</p>
                         <p className="text-xs text-slate-500 truncate">{act.descripcion}</p>
                       </div>
                       <div className="flex gap-1.5 shrink-0 items-center">
@@ -1315,7 +1316,7 @@ export default function CalendarioMantenimiento() {
               <div key={idx} className="px-5 py-3 flex items-start gap-3">
                 <div className="w-3 h-3 rounded-full mt-1 shrink-0" style={{ backgroundColor: colorCat(act.categoria) }} />
                 <div className="flex-1 min-w-0">
-                  <p className="text-sm font-bold text-slate-900">{act.actividad}{act.esPersonalizada && <span className="ml-2 text-[9px] font-bold px-1.5 py-0.5 bg-slate-200 text-slate-500 rounded-full">CUSTOM</span>}</p>
+                  <p className="text-sm font-bold text-slate-900">{act.actividad} {requiereFoto(act) && <span title="Requiere foto de evidencia" className="inline-flex align-middle"><Camera className="w-3.5 h-3.5 text-slate-500" /></span>}{act.esPersonalizada && <span className="ml-2 text-[9px] font-bold px-1.5 py-0.5 bg-slate-200 text-slate-500 rounded-full">CUSTOM</span>}</p>
                   <p className="text-xs text-slate-500 mt-0.5">{act.descripcion}</p>
                   <div className="flex gap-2 mt-1.5 flex-wrap">
                     <span className="text-[10px] font-bold px-2 py-0.5 rounded-full" style={{ backgroundColor: colorCat(act.categoria)+'22', color: colorCat(act.categoria) }}>{act.categoria}</span>
@@ -1884,6 +1885,7 @@ export default function CalendarioMantenimiento() {
                         <div className="flex-1 min-w-0">
                           <p className="text-sm font-bold text-slate-900 flex items-center gap-2">
                             {act.actividad}
+                            {requiereFoto(act) && <span title="Requiere foto de evidencia" className="inline-flex align-middle"><Camera className="w-3.5 h-3.5 text-slate-500" /></span>}
                             {act.esSobreescrita && (
                               <span className="text-[9px] font-bold px-1.5 py-0.5 bg-amber-100 text-amber-700 rounded-full">EDITADO</span>
                             )}
