@@ -85,13 +85,6 @@ function porSeccion(datos: DatosVigencias, colegios: string[]) {
     return { seccion: `${nombreSeccion(s)} (${cs.length})`, n: cs.length, t, pct: pctDe(t) };
   }).filter(x => x.n > 0);
 }
-/** Agrupa nombres por sección: "GENERALES: a · b" / "REQUISITOS: c" */
-function listaPorSeccion(items: { c: ConceptoV; txt: string }[]) {
-  return SECCIONES_PORTAL.map(s => {
-    const xs = items.filter(i => (s === 'Otros' ? !i.c.secciones?.length : i.c.secciones?.[0] === s));
-    return xs.length ? `${nombreSeccion(s).toUpperCase()}: ${xs.map(i => i.txt).join(' · ')}` : '';
-  }).filter(Boolean).join('\n');
-}
 const filaSeccionCompacta = (m: { seccion: string; t: Conteo; pct: number }): (CeldaPdf | string)[] => {
   const base = m.t.vig + m.t.exp + m.t.nov;
   return [{ v: m.seccion, bold: true }, { v: String(m.t.vig), color: C.verde }, { v: String(m.t.exp), color: C.ambar },
@@ -247,7 +240,6 @@ export async function generarPDFSeguimientoCompliance(datos: DatosVigencias, car
   const detalle = [...datos.filas]
     .sort((a, b) => ordenTerr(a.territorio) - ordenTerr(b.territorio) || a.pct - b.pct || a.colegio.localeCompare(b.colegio))
     .map(f => {
-      const nov: { c: ConceptoV; txt: string }[] = [], exp: { c: ConceptoV; con: string; hasta: string | null }[] = [];
       const porSec = SECS.map(sx => {
         const t = vacio(); const prox: { con: string; hasta: string | null }[] = [];
         delPortal.filter(c => enSeccion(c, sx)).forEach(c => {
@@ -257,12 +249,7 @@ export async function generarPDFSeguimientoCompliance(datos: DatosVigencias, car
         prox.sort((a, b) => (a.hasta ?? '9').localeCompare(b.hasta ?? '9'));
         return { sx, t, base: t.vig + t.exp + t.nov, pct: pctDe(t), prox };
       });
-      for (const c of delPortal) {
-        const x = datos.celda(f.colegio, c.id);
-        if (x.s === 'nov') nov.push({ c, txt: c.nombre });
-        if (x.s === 'exp') exp.push({ c, con: c.nombre, hasta: x.d?.vigente_hasta ?? null });
-      }
-      return { f, nov, exp, porSec };
+      return { f, porSec };
     });
 
   seccionPdf(ctx, 'Avance por sección del portal', altoTabla(2, 5.2));
@@ -285,16 +272,18 @@ export async function generarPDFSeguimientoCompliance(datos: DatosVigencias, car
     p.prox[0] ? { v: `${fechaMx(p.prox[0].hasta)} · ${p.prox[0].con}${p.prox.length > 1 ? ` (+${p.prox.length - 1})` : ''}`, color: C.ambar } : { v: '—', color: C.gris },
   ] as (CeldaPdf | string)[])), { alto: 5, tam: 6.8, grupo: 2 });
 
-  // Concentrado al final
-  const conPend = detalle.filter(d => d.nov.length || d.exp.length);
-  const nNov = detalle.reduce((n, d) => n + d.nov.length, 0), nExp = detalle.reduce((n, d) => n + d.exp.length, 0);
-  seccionPdf(ctx, `Concentrado · No vigentes (${nNov}) y por expirar (${nExp}) por colegio`);
-  tablaPdf(ctx, [{ t: 'Colegio', w: 8 }, { t: 'No vigentes', w: 56 }, { t: 'Por expirar (vence)', w: 36 }],
-    conPend.map(({ f, nov, exp }) => [
-      { v: `${nombreColegio(f.colegio)}\n${f.pct}%`, bold: true, color: colorPct(f.pct) },
-      { v: nov.length ? listaPorSeccion(nov) : '—', color: nov.length ? C.ink : C.gris },
-      { v: exp.length ? listaPorSeccion(exp.map(e => ({ c: e.c, txt: `${e.con} (${fechaMx(e.hasta)})` }))) : '—', color: exp.length ? C.ambar : C.gris },
-    ]), { tam: 6.6, ajustar: true });
+  // Al final: no vigentes (en cuántos colegios) — solo conceptos del portal
+  const noVig = new Map<string, string[]>();
+  for (const f of datos.filas) for (const c of delPortal) {
+    const x = datos.celda(f.colegio, c.id);
+    if (x.s === 'nov') noVig.set(c.nombre, [...(noVig.get(c.nombre) ?? []), nombreColegio(f.colegio)]);
+  }
+  if (noVig.size) {
+    seccionPdf(ctx, 'Documentos no vigentes — en cuántos colegios');
+    tablaPdf(ctx, [{ t: 'Documento', w: 40 }, { t: 'Colegios', w: 7, align: 'center' }, { t: 'Cuáles', w: 53 }],
+      [...noVig.entries()].sort((a, b) => b[1].length - a[1].length)
+        .map(([con, cols]) => [con, { v: String(cols.length), bold: true, color: C.rojo }, cols.join(', ')]), { tam: 7, ajustar: true });
+  }
   cerrarPdf(ctx);
   ctx.doc.save(`Seguimiento_Vigencias_Compliance_${carga?.fecha_corte ?? 'corte'}.pdf`);
   return ctx.doc;
