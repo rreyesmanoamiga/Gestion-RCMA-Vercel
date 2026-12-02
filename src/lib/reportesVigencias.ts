@@ -266,7 +266,6 @@ export async function generarPDFSeguimientoColegio(datos: DatosVigencias, colegi
     { etiqueta: 'Vigentes', valor: String(f.t.vig), color: C.verde },
     { etiqueta: 'Por expirar', valor: String(f.t.exp), color: C.ambar },
     { etiqueta: 'No vigentes', valor: String(f.t.nov), color: C.rojo },
-    { etiqueta: 'Sin dato', valor: String(f.t.sd), color: C.gris },
   ]);
   const red = datos.total;
   datosPdf(ctx, [
@@ -280,19 +279,20 @@ export async function generarPDFSeguimientoColegio(datos: DatosVigencias, colegi
   const conDato = <T extends { t: Conteo }>(x: T) => x.t.vig + x.t.exp + x.t.nov > 0;
   const COLS_COMPACTAS = [
     { t: 'Vig.', w: 6, align: 'center' as const }, { t: 'Por exp.', w: 7, align: 'center' as const },
-    { t: 'No vig.', w: 7, align: 'center' as const }, { t: 'S/D', w: 6, align: 'center' as const },
-    { t: 'Avance', w: 30 }, { t: '%', w: 7, align: 'right' as const },
+    { t: 'No vig.', w: 7, align: 'center' as const }, { t: 'Avance', w: 36 }, { t: '%', w: 7, align: 'right' as const },
   ];
+  // Sin la columna S/D (sin dato)
+  const sinSD = (m: { seccion: string; t: Conteo; pct: number }) => filaSeccionCompacta(m).filter((_, k) => k !== 4);
   const secsC = porSeccion(datos, [colegio]).filter(x => !x.seccion.startsWith('Otros') && conDato(x));
   if (secsC.length) {
     seccionPdf(ctx, 'Avance por sección del portal', altoTabla(secsC.length, 5.2));
-    tablaPdf(ctx, [{ t: 'Sección', w: 24 }, ...COLS_COMPACTAS], secsC.map(filaSeccionCompacta), { alto: 5.2, tam: 7 });
+    tablaPdf(ctx, [{ t: 'Sección', w: 24 }, ...COLS_COMPACTAS], secsC.map(sinSD), { alto: 5.2, tam: 7 });
   }
   const matsC = porMateria(datos, [colegio]).filter(conDato);
   if (matsC.length) {
     seccionPdf(ctx, 'Avance por materia', altoTabla(matsC.length, 5.2));
     tablaPdf(ctx, [{ t: 'Materia', w: 24 }, ...COLS_COMPACTAS],
-      matsC.map(m => filaSeccionCompacta({ seccion: m.materia, t: m.t, pct: m.pct })), { alto: 5.2, tam: 7 });
+      matsC.map(m => sinSD({ seccion: m.materia, t: m.t, pct: m.pct })), { alto: 5.2, tam: 7 });
   }
 
   // Concentrado al final
