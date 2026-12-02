@@ -74,7 +74,10 @@ serve(async (req) => {
             fecha_recepcion, fecha_inicio, fecha_fin, descripcion, clasificacion,
             remanente_sorteo, remanente_texto } = await req.json();
     const esRemanente = remanente_sorteo === true;
-    let ccRemanente: string[] = [];
+    // Remanente del Sorteo: además de los CC normales, solo se suma a Selene Uribe
+    // (Coordinación de Proyectos Especiales). Tener "ver_remanente" en Accesos solo da
+    // acceso al módulo; no implica recibir este correo.
+    const ccRemanente: string[] = esRemanente ? ['suribe@manoamiga.edu.mx'] : [];
     const smtpUser = Deno.env.get('SMTP_USER') ?? '';
 
     // Gerente/Director Nacional en vivo desde Directorio.
@@ -87,12 +90,6 @@ serve(async (req) => {
       const { data: general } = await supabase.from('directorio').select('gerente_correo, director_nacional_correo').eq('codigo', 'GENERAL').maybeSingle();
       if (general?.gerente_correo) gerenteEmail = general.gerente_correo;
       if (general?.director_nacional_correo) directorNacionalEmail = general.director_nacional_correo;
-      // Remanente del Sorteo: copia a quien tenga el permiso "ver_remanente" en Accesos
-      // (Coordinación de Proyectos Especiales).
-      if (esRemanente) {
-        const { data: seg } = await supabase.from('user_permissions').select('user_email').eq('ver_remanente', true);
-        ccRemanente = (seg ?? []).map((r: { user_email: string | null }) => (r.user_email ?? '').trim()).filter(Boolean);
-      }
     }
 
     // CC fijos + CAR de zona
