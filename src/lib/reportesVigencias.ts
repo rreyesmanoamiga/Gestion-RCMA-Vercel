@@ -190,7 +190,6 @@ async function pdfGeneralPorSecciones(datos: DatosVigencias, carga: CargaV | nul
     { etiqueta: 'Vigentes', valor: String(T.vig), color: C.verde },
     { etiqueta: 'Por expirar', valor: String(T.exp), color: C.ambar },
     { etiqueta: 'No vigentes', valor: String(T.nov), color: C.rojo },
-    { etiqueta: 'Sin dato', valor: String(T.sd), color: C.gris },
     { etiqueta: 'Colegios', valor: String(datos.filas.length) },
   ]);
 
@@ -216,18 +215,19 @@ async function pdfGeneralPorSecciones(datos: DatosVigencias, carga: CargaV | nul
   seccionPdf(ctx, 'Avance por sección del portal', altoTabla(2, 5.2));
   tablaPdf(ctx, [
     { t: 'Sección', w: 22 }, { t: 'Vig.', w: 6, align: 'center' }, { t: 'Por exp.', w: 7, align: 'center' },
-    { t: 'No vig.', w: 7, align: 'center' }, { t: 'S/D', w: 6, align: 'center' }, { t: 'Avance', w: 40 }, { t: '%', w: 6, align: 'right' },
-  ], porSeccion(datos, datos.filas.map(f => f.colegio)).filter(x => !x.seccion.startsWith('Otros')).map(filaSeccionCompacta), { alto: 5.2, tam: 7 });
+    { t: 'No vig.', w: 7, align: 'center' }, { t: 'Avance', w: 46 }, { t: '%', w: 6, align: 'right' },
+  ], porSeccion(datos, datos.filas.map(f => f.colegio)).filter(x => !x.seccion.startsWith('Otros'))
+    .map(m => filaSeccionCompacta(m).filter((_, k) => k !== 4)), { alto: 5.2, tam: 7 });
 
   seccionPdf(ctx, 'Avance por colegio · Territorio México y luego Norte (de menor a mayor)');
   tablaPdf(ctx, [
     { t: 'Colegio', w: 8 }, { t: 'Territorio', w: 8 }, { t: 'Sección', w: 10 },
-    { t: 'Vig.', w: 5, align: 'center' }, { t: 'Por exp.', w: 6, align: 'center' }, { t: 'No vig.', w: 6, align: 'center' }, { t: 'S/D', w: 5, align: 'center' },
-    { t: 'Avance', w: 15 }, { t: '%', w: 5, align: 'right' }, { t: 'Próximo vencimiento', w: 32 },
+    { t: 'Vig.', w: 5, align: 'center' }, { t: 'Por exp.', w: 6, align: 'center' }, { t: 'No vig.', w: 6, align: 'center' },
+    { t: 'Avance', w: 20 }, { t: '%', w: 5, align: 'right' }, { t: 'Próximo vencimiento', w: 32 },
   ], detalle.flatMap(({ f, porSec }) => porSec.map((p, i) => [
     i === 0 ? { v: nombreColegio(f.colegio), bold: true } : '', i === 0 ? f.territorio : '',
     { v: p.sx, bold: true, color: C.navy },
-    { v: String(p.t.vig), color: C.verde }, { v: String(p.t.exp), color: C.ambar }, { v: String(p.t.nov), color: C.rojo }, { v: String(p.t.sd), color: C.gris },
+    { v: String(p.t.vig), color: C.verde }, { v: String(p.t.exp), color: C.ambar }, { v: String(p.t.nov), color: C.rojo },
     p.base ? { v: '', barra: { pct: p.pct, color: colorPct(p.pct) } } : { v: 'sin dato', color: C.gris },
     p.base ? { v: `${p.pct}%`, bold: true, color: colorPct(p.pct) } : { v: '—', color: C.gris },
     p.prox[0] ? { v: `${fechaMx(p.prox[0].hasta)} · ${p.prox[0].con}${p.prox.length > 1 ? ` (+${p.prox.length - 1})` : ''}`, color: C.ambar } : { v: '—', color: C.gris },
