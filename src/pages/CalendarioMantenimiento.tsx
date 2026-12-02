@@ -1,6 +1,6 @@
 import React, { useState, useMemo } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { ChevronLeft, ChevronRight, Calendar, CheckCircle2, Clock, AlertTriangle, Wrench, X, Plus, Trash2, Bell, Mail, UserPlus, Pencil, Lock, Search, ChevronDown, ChevronUp, BellOff, Filter, FileSpreadsheet, Loader2, FileText } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Calendar, CheckCircle2, Clock, AlertTriangle, Wrench, X, Plus, Trash2, Bell, Mail, UserPlus, Pencil, Lock, Search, ChevronDown, ChevronUp, BellOff, Filter, FileSpreadsheet, Loader2, FileText, Camera, CalendarCheck } from 'lucide-react';
 import { supabase } from '@/lib/supabaseClient';
 import { COLEGIOS as TODOS_COLEGIOS } from '@/lib/colegios';
 // El Calendario de Mantenimiento solo lleva colegios (sin clínicas, oficinas ni General)
@@ -703,6 +703,70 @@ export default function CalendarioMantenimiento() {
     onError: (err: any) => toast.error(err?.message ?? 'Error al actualizar'),
   });
 
+  // Evidencia fotográfica solo donde aporta: actividades mensuales o de mayor
+  // periodo (luces de emergencia, extintores, botiquín, filtros, cisterna…).
+  // Las diarias y semanales (limpieza de rutina) se marcan sin foto.
+  const requiereFoto = (act: Actividad) => act.frecuenciaDias >= 30;
+  const marcarActividad = (act: Actividad, fecha: Date) =>
+    requiereFoto(act) ? abrirModalEvidencia(act, fecha) : toggleCompletionMutation.mutate({ act, fecha, marcar: true });
+
+  // ── Marcar la semana: diarias y semanales pendientes, en un solo paso ──
+  const [semanaModal, setSemanaModal] = useState<{ cual: 'actual' | 'pasada' } | null>(null);
+  const rangoSemana = (cual: 'actual' | 'pasada') => {
+    const h = new Date(); h.setHours(0, 0, 0, 0);
+    const lunes = new Date(h); lunes.setDate(h.getDate() - ((h.getDay() + 6) % 7) - (cual === 'pasada' ? 7 : 0));
+    const fin = new Date(lunes); fin.setDate(lunes.getDate() + 5); // sábado
+    return { ini: lunes, fin: cual === 'actual' && fin > h ? h : fin };
+  };
+  const { data: completionsSemana = [], isFetching: cargandoSemana } = useQuery({
+    queryKey: ['maintenanceCompletionsSemana', semanaModal?.cual, miColegio],
+    enabled: !!semanaModal && !!miColegio,
+    queryFn: async () => {
+      const { ini, fin } = rangoSemana(semanaModal!.cual);
+      const { data, error } = await supabase.from('maintenance_completions').select('actividad_ref, fecha_programada')
+        .eq('colegio', miColegio).gte('fecha_programada', fechaISO(ini)).lte('fecha_programada', fechaISO(fin));
+      if (error) throw error;
+      return data ?? [];
+    },
+  });
+  const pendientesSemana = useMemo(() => {
+    if (!semanaModal) return [] as { act: Actividad; fecha: Date }[];
+    const { ini, fin } = rangoSemana(semanaModal.cual);
+    const hechas = new Set(completionsSemana.map((c: any) => `${c.fecha_programada}|${c.actividad_ref}`));
+    const out: { act: Actividad; fecha: Date }[] = [];
+    todasActividades.filter(a => !requiereFoto(a)).forEach(act => {
+      const meses = new Set([`${ini.getFullYear()}-${ini.getMonth()}`, `${fin.getFullYear()}-${fin.getMonth()}`]);
+      meses.forEach(m => {
+        const [y, mm] = m.split('-').map(Number);
+        calcularFechasEnMes(act, y, mm).forEach(f => {
+          if (f >= ini && f <= fin && !hechas.has(`${fechaISO(f)}|${actividadRef(act)}`)) out.push({ act, fecha: f });
+        });
+      });
+    });
+    return out.sort((a, b) => a.fecha.getTime() - b.fecha.getTime() || a.act.actividad.localeCompare(b.act.actividad));
+  }, [semanaModal, completionsSemana, todasActividades]);
+  const [marcandoSemana, setMarcandoSemana] = useState(false);
+  const marcarSemana = async () => {
+    if (!pendientesSemana.length) return;
+    setMarcandoSemana(true);
+    try {
+      const filas = pendientesSemana.map(({ act, fecha }) => ({
+        actividad_ref: actividadRef(act), actividad_nombre: act.actividad, categoria: act.categoria,
+        colegio: miColegio, fecha_programada: fechaISO(fecha), realizado_por: user?.email ?? null, evidencia_url: null,
+      }));
+      const { error } = await supabase.from('maintenance_completions')
+        .upsert(filas, { onConflict: 'colegio,fecha_programada,actividad_ref', ignoreDuplicates: true });
+      if (error) throw error;
+      logAudit({ accion: 'crear', modulo: 'calendario', registro_ref: `Semana marcada: ${filas.length} actividades`, detalle: { colegio: miColegio, semana: semanaModal?.cual } });
+      toast.success(`${filas.length} actividades marcadas como realizadas`);
+      qc.invalidateQueries({ queryKey: ['maintenanceCompletions'] });
+      qc.invalidateQueries({ queryKey: ['maintenanceCompletionsSemana'] });
+      setSemanaModal(null);
+    } catch (e: any) {
+      toast.error('No se pudo marcar la semana: ' + (e?.message ?? 'error desconocido'));
+    } finally { setMarcandoSemana(false); }
+  };
+
   const actividadesPorDia = useMemo(() => {
     const mapa: Record<number, Actividad[]> = {};
     const actsFiltradas = categoriaFiltro === 'Todas' ? todasActividades : todasActividades.filter(a => a.categoria === categoriaFiltro);
@@ -957,13 +1021,65 @@ export default function CalendarioMantenimiento() {
       </div>
 
       {esAdminColegio && (
-        <div className="flex items-center gap-2 bg-amber-50 border border-amber-200 rounded-lg px-4 py-2.5">
+        <div className="flex items-center gap-3 bg-amber-50 border border-amber-200 rounded-lg px-4 py-2.5 flex-wrap">
           <CheckCircle2 className="w-4 h-4 text-amber-600 shrink-0" />
-          <p className="text-xs text-amber-800">
-            <span className="font-bold">Recuerda:</span> marca cada actividad como realizada en cuanto la termines — te toma menos de 1 minuto y así queda registrada tu labor de mantenimiento preventivo.
+          <p className="text-xs text-amber-800 flex-1 min-w-[240px]">
+            <span className="font-bold">Recuerda:</span> las actividades diarias y semanales se marcan sin foto (puedes marcar toda la semana de un jalón).
+            Las mensuales o de mayor periodo llevan <span className="font-bold">foto de evidencia</span> <Camera className="w-3 h-3 inline -mt-0.5" />.
           </p>
+          <div className="flex gap-2">
+            <button onClick={() => setSemanaModal({ cual: 'actual' })}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-slate-900 text-white rounded-md text-xs font-bold hover:bg-slate-800">
+              <CalendarCheck className="w-3.5 h-3.5" /> Marcar esta semana
+            </button>
+            <button onClick={() => setSemanaModal({ cual: 'pasada' })}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white border border-slate-300 text-slate-700 rounded-md text-xs font-bold hover:bg-slate-50">
+              Semana pasada
+            </button>
+          </div>
         </div>
       )}
+
+      {semanaModal && esAdminColegio && (() => {
+        const { ini, fin } = rangoSemana(semanaModal.cual);
+        const fmt = (d: Date) => `${DIAS_SEMANA[d.getDay()]} ${d.getDate()} ${MESES[d.getMonth()].slice(0, 3).toLowerCase()}`;
+        const porDia = new Map<string, string[]>();
+        pendientesSemana.forEach(p => { const k = fmt(p.fecha); porDia.set(k, [...(porDia.get(k) ?? []), p.act.actividad]); });
+        return (
+          <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50 p-4" onClick={() => setSemanaModal(null)}>
+            <div className="bg-white rounded-xl shadow-xl w-full max-w-md max-h-[85vh] overflow-hidden flex flex-col" onClick={e => e.stopPropagation()}>
+              <div className="flex items-center justify-between p-5 border-b border-slate-100">
+                <div>
+                  <h3 className="font-bold text-slate-900">Marcar {semanaModal.cual === 'actual' ? 'esta semana' : 'la semana pasada'}</h3>
+                  <p className="text-xs text-slate-500 mt-0.5">{fmt(ini)} al {fmt(fin)} · actividades diarias y semanales (sin foto)</p>
+                </div>
+                <button onClick={() => setSemanaModal(null)} className="text-slate-400 hover:text-slate-600"><X className="w-5 h-5" /></button>
+              </div>
+              <div className="p-5 overflow-y-auto space-y-3">
+                {cargandoSemana ? <p className="text-sm text-slate-500 flex items-center gap-2"><Loader2 className="w-4 h-4 animate-spin" /> Revisando…</p>
+                  : pendientesSemana.length === 0 ? <p className="text-sm text-emerald-700 flex items-center gap-2"><CheckCircle2 className="w-4 h-4" /> No hay pendientes: la semana ya está marcada.</p>
+                  : [...porDia.entries()].map(([dia, acts]) => (
+                    <div key={dia}>
+                      <p className="text-[10px] font-bold text-slate-400 uppercase">{dia}</p>
+                      <ul className="mt-1 space-y-0.5">{acts.map((a, i) => <li key={i} className="text-sm text-slate-700 flex items-center gap-2"><span className="w-1.5 h-1.5 rounded-full bg-slate-300" />{a}</li>)}</ul>
+                    </div>
+                  ))}
+                {pendientesSemana.length > 0 && (
+                  <p className="text-[11px] text-slate-500 bg-slate-50 border border-slate-200 rounded-md px-3 py-2">Marca solo lo que sí se realizó. Si algún día no se hizo, márcalos uno por uno desde el calendario.</p>
+                )}
+              </div>
+              <div className="p-4 border-t border-slate-100 flex justify-end gap-2">
+                <button onClick={() => setSemanaModal(null)} className="px-4 py-2 text-sm font-bold text-slate-600 hover:bg-slate-100 rounded-md">Cancelar</button>
+                <button onClick={marcarSemana} disabled={marcandoSemana || cargandoSemana || pendientesSemana.length === 0}
+                  className="inline-flex items-center gap-2 px-4 py-2 bg-emerald-600 text-white rounded-md text-sm font-bold hover:bg-emerald-700 disabled:opacity-50">
+                  {marcandoSemana ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle2 className="w-4 h-4" />}
+                  Marcar {pendientesSemana.length} como realizadas
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div className="hidden sm:block" />
@@ -1110,12 +1226,12 @@ export default function CalendarioMantenimiento() {
                         <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${act.tipo==='Limpiar'?'bg-blue-100 text-blue-700':act.tipo==='Renovar'?'bg-amber-100 text-amber-700':'bg-emerald-100 text-emerald-700'}`}>{act.tipo}</span>
                         {esAdminColegio && (
                           <button
-                            onClick={() => realizado ? toggleCompletionMutation.mutate({ act, fecha: fechaDia, marcar: false }) : abrirModalEvidencia(act, fechaDia)}
+                            onClick={() => realizado ? toggleCompletionMutation.mutate({ act, fecha: fechaDia, marcar: false }) : marcarActividad(act, fechaDia)}
                             disabled={toggleCompletionMutation.isPending}
                             className={`flex items-center gap-1 px-2 py-1 rounded-full text-[10px] font-bold border transition-colors ${
                               realizado ? 'bg-green-50 text-green-700 border-green-200' : 'bg-white text-slate-500 border-slate-300 hover:border-slate-400'
                             }`}>
-                            <CheckCircle2 className="w-3 h-3" />
+                            {!realizado && requiereFoto(act) ? <Camera className="w-3 h-3" /> : <CheckCircle2 className="w-3 h-3" />}
                             {realizado ? 'Realizado' : 'Marcar'}
                           </button>
                         )}
@@ -1251,13 +1367,13 @@ export default function CalendarioMantenimiento() {
                   return (
                     <div className="flex items-center gap-1.5 shrink-0">
                       <button
-                        onClick={() => realizado ? toggleCompletionMutation.mutate({ act, fecha: new Date(año, mes, diaSeleccionado!), marcar: false }) : abrirModalEvidencia(act, new Date(año, mes, diaSeleccionado!))}
+                        onClick={() => realizado ? toggleCompletionMutation.mutate({ act, fecha: new Date(año, mes, diaSeleccionado!), marcar: false }) : marcarActividad(act, new Date(año, mes, diaSeleccionado!))}
                         disabled={toggleCompletionMutation.isPending}
                         className={`mt-0.5 flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-bold border transition-colors ${
                           realizado ? 'bg-green-50 text-green-700 border-green-200 hover:bg-green-100' : 'bg-white text-slate-500 border-slate-300 hover:border-slate-400'
                         }`}>
-                        <CheckCircle2 className="w-3.5 h-3.5" />
-                        {realizado ? 'Realizado' : 'Marcar realizado'}
+                        {!realizado && requiereFoto(act) ? <Camera className="w-3.5 h-3.5" /> : <CheckCircle2 className="w-3.5 h-3.5" />}
+                        {realizado ? 'Realizado' : requiereFoto(act) ? 'Marcar con foto' : 'Marcar realizado'}
                       </button>
                       {evidenciaUrl && (
                         <a href={evidenciaUrl} target="_blank" rel="noopener noreferrer"
