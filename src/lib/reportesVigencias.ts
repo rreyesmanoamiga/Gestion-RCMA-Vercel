@@ -275,18 +275,25 @@ export async function generarPDFSeguimientoColegio(datos: DatosVigencias, colegi
     ['Promedio de la Red', `${red.pct}%`],
   ], 4);
 
-  // Avance por materia del colegio
-  seccionPdf(ctx, 'Avance por materia', altoTabla(new Set(datos.conceptos.map(c => c.materia)).size, 5.2));
-  tablaPdf(ctx, [
-    { t: 'Materia', w: 24 }, { t: 'Vig.', w: 6, align: 'center' }, { t: 'Por exp.', w: 7, align: 'center' },
-    { t: 'No vig.', w: 7, align: 'center' }, { t: 'S/D', w: 6, align: 'center' }, { t: 'Avance', w: 30 }, { t: '%', w: 7, align: 'right' },
-  ], porMateria(datos, [colegio]).map(m => {
-    const base = m.t.vig + m.t.exp + m.t.nov;
-    return [{ v: m.materia, bold: true }, { v: String(m.t.vig), color: C.verde }, { v: String(m.t.exp), color: C.ambar },
-      { v: String(m.t.nov), color: C.rojo }, { v: String(m.t.sd), color: C.gris },
-      base ? { v: '', barra: { pct: m.pct, color: colorPct(m.pct) } } : { v: 'sin dato en el compliance', color: C.gris },
-      base ? { v: `${m.pct}%`, bold: true, color: colorPct(m.pct) } : { v: '—', color: C.gris }];
-  }), { alto: 5.2, tam: 7 });
+  // Avance por sección del portal (Generales / Requisitos) y por materia.
+  // Solo lo que ya trae dato en la descarga masiva; lo "sin dato" se oculta hasta que aparezca.
+  const conDato = <T extends { t: Conteo }>(x: T) => x.t.vig + x.t.exp + x.t.nov > 0;
+  const COLS_COMPACTAS = [
+    { t: 'Vig.', w: 6, align: 'center' as const }, { t: 'Por exp.', w: 7, align: 'center' as const },
+    { t: 'No vig.', w: 7, align: 'center' as const }, { t: 'S/D', w: 6, align: 'center' as const },
+    { t: 'Avance', w: 30 }, { t: '%', w: 7, align: 'right' as const },
+  ];
+  const secsC = porSeccion(datos, [colegio]).filter(x => !x.seccion.startsWith('Otros') && conDato(x));
+  if (secsC.length) {
+    seccionPdf(ctx, 'Avance por sección del portal', altoTabla(secsC.length, 5.2));
+    tablaPdf(ctx, [{ t: 'Sección', w: 24 }, ...COLS_COMPACTAS], secsC.map(filaSeccionCompacta), { alto: 5.2, tam: 7 });
+  }
+  const matsC = porMateria(datos, [colegio]).filter(conDato);
+  if (matsC.length) {
+    seccionPdf(ctx, 'Avance por materia', altoTabla(matsC.length, 5.2));
+    tablaPdf(ctx, [{ t: 'Materia', w: 24 }, ...COLS_COMPACTAS],
+      matsC.map(m => filaSeccionCompacta({ seccion: m.materia, t: m.t, pct: m.pct })), { alto: 5.2, tam: 7 });
+  }
 
   // Concentrado al final
   const todos = datos.conceptos.map(c => ({ c, x: datos.celda(colegio, c.id) }));
