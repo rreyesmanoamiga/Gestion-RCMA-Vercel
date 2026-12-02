@@ -2,13 +2,13 @@ import React, { useMemo, useState } from 'react';
 import { toast } from 'sonner';
 import { useQuery } from '@tanstack/react-query';
 import PageHeader from '@/components/shared/PageHeader';
-import { FileBarChart, FileSpreadsheet, Loader2, ShieldCheck, Database } from 'lucide-react';
+import { FileBarChart, FileSpreadsheet, Loader2, ShieldCheck, Database, Handshake } from 'lucide-react';
 import { supabase } from '@/lib/supabaseClient';
 import { COLEGIOS } from '@/lib/colegios';
 import { LoadingBlock, ErrorBlock, HOJA_POR_COLEGIO } from '@/lib/complianceShared';
 import { generarExcelMatrizBase } from '@/lib/reportesCumplimiento';
 import {
-  calcularVigencias, generarPDFVigenciasGeneral, generarPDFVigenciasColegio, generarExcelVigencias, COLEGIOS_MA,
+  calcularVigencias, generarPDFVigenciasGeneral, generarPDFSeguimientoCompliance, generarPDFVigenciasColegio, generarExcelVigencias, COLEGIOS_MA,
   type ConceptoV, type DocV, type CargaV,
 } from '@/lib/reportesVigencias';
 import { usePermissions } from '@/hooks/usePermissions';
@@ -22,7 +22,7 @@ export default function CumplimientoReportesEjecutivos() {
 
   const [territorioFiltro, setTerritorioFiltro] = useState('Todos');
   const [colegioFiltro, setColegioFiltro] = useState('Todos');
-  const [generando, setGenerando] = useState<'' | 'pdf' | 'excel' | 'matriz'>('');
+  const [generando, setGenerando] = useState<'' | 'pdf' | 'excel' | 'matriz' | 'seguimiento'>('');
 
   const { data, isLoading, isError, refetch } = useQuery({
     queryKey: ['cn_reportes_vigencias'], enabled: puede,
@@ -63,6 +63,22 @@ export default function CumplimientoReportesEjecutivos() {
       toast.success('PDF generado');
     } catch (err: any) {
       toast.error(`No se pudo generar el PDF: ${err?.message ?? 'error desconocido'}`);
+    } finally { setGenerando(''); }
+  };
+
+  // Seguimiento con la ORS-SER: versión compacta, respeta territorio/colegio elegidos
+  const generarSeguimiento = async () => {
+    if (!datos || !data) return;
+    if (!data.docs.length) { toast.error('Aún no hay una carga del compliance'); return; }
+    setGenerando('seguimiento');
+    try {
+      const d = colegioFiltro !== 'Todos'
+        ? calcularVigencias(data.conceptos, data.docs, data.excepciones, colegiosAlcance.filter(c => c.colegio === colegioFiltro).map(c => ({ colegio: c.colegio, territorio: c.territorio })))
+        : datos;
+      await generarPDFSeguimientoCompliance(d, data.carga, alcanceLabel);
+      toast.success('Seguimiento generado');
+    } catch (err: any) {
+      toast.error(`No se pudo generar el seguimiento: ${err?.message ?? 'error desconocido'}`);
     } finally { setGenerando(''); }
   };
 
@@ -156,7 +172,7 @@ export default function CumplimientoReportesEjecutivos() {
           </div>
 
           {/* ─── Generar ─────────────────────────────────────────────────────── */}
-          <div className={`grid grid-cols-1 gap-4 ${puedeMatriz ? 'sm:grid-cols-3' : 'sm:grid-cols-2'}`}>
+          <div className={`grid grid-cols-1 gap-4 sm:grid-cols-2 ${puedeMatriz ? 'lg:grid-cols-4' : 'lg:grid-cols-3'}`}>
             <button onClick={generarPDF} disabled={generando !== ''}
               className="bg-white border border-slate-200 hover:border-[#00295A] rounded-xl p-6 text-left transition-colors disabled:opacity-50 group">
               <div className="flex items-center gap-3 mb-2">
@@ -169,6 +185,19 @@ export default function CumplimientoReportesEjecutivos() {
                 {colegioFiltro !== 'Todos'
                   ? 'Vigencias del colegio por materia, con el concentrado de no vigentes y por expirar.'
                   : 'Cumplimiento por colegio y por materia, documentos por expirar y no vigentes — listo para Dirección.'}
+              </p>
+            </button>
+
+            <button onClick={generarSeguimiento} disabled={generando !== ''}
+              className="bg-white border border-slate-200 hover:border-[#E87722] rounded-xl p-6 text-left transition-colors disabled:opacity-50 group">
+              <div className="flex items-center gap-3 mb-2">
+                <div className="w-10 h-10 rounded-lg bg-[#E87722] flex items-center justify-center shrink-0">
+                  {generando === 'seguimiento' ? <Loader2 className="w-5 h-5 text-white animate-spin" /> : <Handshake className="w-5 h-5 text-white" />}
+                </div>
+                <p className="font-bold text-[#E87722]">Seguimiento Vigencias Compliance</p>
+              </div>
+              <p className="text-xs text-slate-500">
+                Versión compacta para la mesa de seguimiento con la ORS-SER: avance por colegio y materia, y al final el concentrado de no vigentes y por expirar.
               </p>
             </button>
 

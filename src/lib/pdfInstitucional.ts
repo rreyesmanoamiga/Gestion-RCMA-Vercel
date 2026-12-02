@@ -143,11 +143,11 @@ export function textoPdf(ctx: Ctx, texto: string, op: { tam?: number; color?: RG
 export interface Columna { t: string; w: number; align?: 'left' | 'right' | 'center' }
 export interface Celda { v: string; color?: RGB; bold?: boolean; barra?: { pct: number; color: RGB } }
 /** Tabla con encabezado (se repite al saltar de página) y renglones alternados */
-export function tablaPdf(ctx: Ctx, columnas: Columna[], filas: (Celda | string)[][], op: { alto?: number; tam?: number } = {}) {
+export function tablaPdf(ctx: Ctx, columnas: Columna[], filas: (Celda | string)[][], op: { alto?: number; tam?: number; ajustar?: boolean } = {}) {
   const { doc, W, M } = ctx;
   const ancho = W - 2 * M, total = columnas.reduce((s, c) => s + c.w, 0);
   const ws = columnas.map(c => (c.w / total) * ancho);
-  const rh = op.alto ?? 6.4, tam = op.tam ?? 7.6;
+  const rhBase = op.alto ?? 6.4, tam = op.tam ?? 7.6;
   const encabezado = () => {
     ink(doc, C.muted); doc.setFont('helvetica', 'bold'); doc.setFontSize(6.2);
     let x = M;
@@ -160,7 +160,19 @@ export function tablaPdf(ctx: Ctx, columnas: Columna[], filas: (Celda | string)[
     ctx.y += 6.4;
   };
   encabezado();
+  const interlinea = tam * 0.42;
   filas.forEach((fila, r) => {
+    // Con ajustar, el texto largo baja de renglón y la fila crece
+    doc.setFontSize(tam);
+    const lineas = fila.map((cel, i) => {
+      const c: Celda = typeof cel === 'string' ? { v: cel } : cel;
+      if (c.barra) return [''];
+      doc.setFont('helvetica', c.bold ? 'bold' : 'normal');
+      const l = doc.splitTextToSize(c.v ?? '', ws[i] - 3) as string[];
+      return op.ajustar ? l : [l[0] ?? ''];
+    });
+    const n = Math.max(1, ...lineas.map(l => l.length));
+    const rh = n === 1 ? rhBase : n * interlinea + 2.6;
     if (asegurar(ctx, rh)) encabezado();
     if (r % 2 === 1) { fill(doc, [248, 250, 252]); doc.rect(M, ctx.y, ancho, rh, 'F'); }
     let x = M;
@@ -174,8 +186,8 @@ export function tablaPdf(ctx: Ctx, columnas: Columna[], filas: (Celda | string)[
       } else {
         ink(doc, c.color ?? C.ink); doc.setFont('helvetica', c.bold ? 'bold' : 'normal'); doc.setFontSize(tam);
         const tx = col.align === 'right' ? x + ws[i] - 2 : col.align === 'center' ? x + ws[i] / 2 : x + 2;
-        const txt = doc.splitTextToSize(c.v ?? '', ws[i] - 3)[0] ?? '';
-        doc.text(String(txt), tx, ctx.y + rh / 2 + 1.2, { align: col.align ?? 'left' });
+        const y0 = n === 1 ? ctx.y + rh / 2 + 1.2 : ctx.y + 1.3 + interlinea * 0.85;
+        lineas[i].forEach((t, k) => doc.text(String(t), tx, y0 + k * interlinea, { align: col.align ?? 'left' }));
       }
       x += ws[i];
     });

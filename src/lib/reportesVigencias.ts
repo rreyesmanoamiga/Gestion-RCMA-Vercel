@@ -178,6 +178,75 @@ export async function generarPDFVigenciasColegio(datos: DatosVigencias, colegio:
   return ctx.doc;
 }
 
+/** Seguimiento de Vigencias Compliance — versión compacta para la mesa de seguimiento con la ORS-SER */
+export async function generarPDFSeguimientoCompliance(datos: DatosVigencias, carga?: CargaV | null, alcance = 'Nivel nacional') {
+  const corte = fechaMx(carga?.fecha_corte);
+  const ctx = await crearPdfInstitucional({
+    titulo: 'Seguimiento de Vigencias Compliance',
+    subtitulo: `Mesa de seguimiento Mano Amiga · ORS-SER · ${alcance} · Corte: ${corte} · Emitido el ${hoyMx()}`,
+    referencia: `CN-SEG-${(carga?.fecha_corte ?? '').slice(0, 10) || 'sin-corte'}`,
+    orientacion: 'l',
+  });
+  const T = datos.total;
+  kpisPdf(ctx, [
+    { etiqueta: 'Cumplimiento global', valor: `${T.pct}%`, color: colorPct(T.pct) },
+    { etiqueta: 'Vigentes', valor: String(T.vig), color: C.verde },
+    { etiqueta: 'Por expirar', valor: String(T.exp), color: C.ambar },
+    { etiqueta: 'No vigentes', valor: String(T.nov), color: C.rojo },
+    { etiqueta: 'Sin dato', valor: String(T.sd), color: C.gris },
+    { etiqueta: 'Colegios', valor: String(datos.filas.length) },
+  ]);
+
+  // Por colegio: conteos + el vencimiento más próximo
+  const detalle = datos.filas.map(f => {
+    const nov: string[] = [], exp: { con: string; hasta: string | null }[] = [];
+    for (const c of datos.conceptos) {
+      const x = datos.celda(f.colegio, c.id);
+      if (x.s === 'nov') nov.push(c.nombre);
+      if (x.s === 'exp') exp.push({ con: c.nombre, hasta: x.d?.vigente_hasta ?? null });
+    }
+    exp.sort((a, b) => (a.hasta ?? '9').localeCompare(b.hasta ?? '9'));
+    return { f, nov, exp };
+  });
+  seccionPdf(ctx, 'Avance por colegio (de menor a mayor)');
+  tablaPdf(ctx, [
+    { t: 'Colegio', w: 9 }, { t: 'Territorio', w: 9 },
+    { t: 'Vig.', w: 5, align: 'center' }, { t: 'Por exp.', w: 6, align: 'center' }, { t: 'No vig.', w: 6, align: 'center' }, { t: 'S/D', w: 5, align: 'center' },
+    { t: 'Avance', w: 14 }, { t: '%', w: 5, align: 'right' }, { t: 'Próximo vencimiento', w: 41 },
+  ], detalle.map(({ f, exp }) => [
+    { v: nombreColegio(f.colegio), bold: true }, f.territorio,
+    { v: String(f.t.vig), color: C.verde }, { v: String(f.t.exp), color: C.ambar }, { v: String(f.t.nov), color: C.rojo }, { v: String(f.t.sd), color: C.gris },
+    f.base ? { v: '', barra: { pct: f.pct, color: colorPct(f.pct) } } : { v: 'sin dato', color: C.gris },
+    f.base ? { v: `${f.pct}%`, bold: true, color: colorPct(f.pct) } : { v: '—', color: C.gris },
+    exp[0] ? { v: `${fechaMx(exp[0].hasta)} · ${exp[0].con}${exp.length > 1 ? ` (+${exp.length - 1})` : ''}`, color: C.ambar } : { v: '—', color: C.gris },
+  ]), { alto: 5.2, tam: 7 });
+
+  seccionPdf(ctx, 'Avance por materia');
+  tablaPdf(ctx, [
+    { t: 'Materia', w: 22 }, { t: 'Vig.', w: 6, align: 'center' }, { t: 'Por exp.', w: 7, align: 'center' },
+    { t: 'No vig.', w: 7, align: 'center' }, { t: 'S/D', w: 6, align: 'center' }, { t: 'Avance', w: 40 }, { t: '%', w: 6, align: 'right' },
+  ], porMateria(datos, datos.filas.map(f => f.colegio)).sort((a, b) => a.pct - b.pct).map(m => {
+    const base = m.t.vig + m.t.exp + m.t.nov;
+    return [{ v: m.materia, bold: true }, { v: String(m.t.vig), color: C.verde }, { v: String(m.t.exp), color: C.ambar },
+      { v: String(m.t.nov), color: C.rojo }, { v: String(m.t.sd), color: C.gris },
+      base ? { v: '', barra: { pct: m.pct, color: colorPct(m.pct) } } : { v: 'sin dato en el compliance', color: C.gris },
+      base ? { v: `${m.pct}%`, bold: true, color: colorPct(m.pct) } : { v: '—', color: C.gris }];
+  }), { alto: 5.2, tam: 7 });
+
+  // Concentrado al final
+  const conPend = detalle.filter(d => d.nov.length || d.exp.length);
+  seccionPdf(ctx, `Concentrado · No vigentes (${T.nov}) y por expirar (${T.exp}) por colegio`);
+  tablaPdf(ctx, [{ t: 'Colegio', w: 8 }, { t: 'No vigentes', w: 56 }, { t: 'Por expirar (vence)', w: 36 }],
+    conPend.map(({ f, nov, exp }) => [
+      { v: `${nombreColegio(f.colegio)}\n${f.pct}%`, bold: true, color: colorPct(f.pct) },
+      { v: nov.length ? nov.join(' · ') : '—', color: nov.length ? C.ink : C.gris },
+      { v: exp.length ? exp.map(e => `${e.con} (${fechaMx(e.hasta)})`).join(' · ') : '—', color: exp.length ? C.ambar : C.gris },
+    ]), { tam: 6.6, ajustar: true });
+  cerrarPdf(ctx);
+  ctx.doc.save(`Seguimiento_Vigencias_Compliance_${carga?.fecha_corte ?? 'corte'}.pdf`);
+  return ctx.doc;
+}
+
 const ETIQUETA: Record<EstadoCelda, string> = { vig: 'Vigente', exp: 'Por expirar', nov: 'No vigente', sd: 'Sin dato', na: 'No aplica' };
 const TONO: Record<EstadoCelda, [string, string]> = {
   vig: [XL.verdeSuave, XL.verde], exp: [XL.ambarSuave, XL.ambar], nov: [XL.rojoSuave, XL.rojo], sd: [XL.grisSuave, XL.gris], na: ['FFFFFFFF', XL.gris],
