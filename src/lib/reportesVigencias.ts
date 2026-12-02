@@ -109,59 +109,9 @@ const COLS_CONTEO = [
   { t: 'Avance', w: 18 }, { t: '%', w: 7, align: 'right' as const },
 ];
 
-/** Reporte General de Vigencias (todos los colegios) */
+/** Reporte General de Vigencias (interno Mano Amiga) — mismo contenido que el Seguimiento General, sin la ORS */
 export async function generarPDFVigenciasGeneral(datos: DatosVigencias, carga?: CargaV | null, alcance = 'Nivel nacional') {
-  const corte = fechaMx(carga?.fecha_corte);
-  const ctx = await crearPdfInstitucional({
-    titulo: 'Reporte General de Vigencias',
-    subtitulo: `Cumplimiento Normativo · ${alcance} · Corte del compliance: ${corte} · Emitido el ${hoyMx()}`,
-    referencia: `CN-VIG-${(carga?.fecha_corte ?? '').slice(0, 10) || 'sin-corte'}`,
-  });
-  const T = datos.total;
-  kpisPdf(ctx, [
-    { etiqueta: 'Cumplimiento global', valor: `${T.pct}%`, color: colorPct(T.pct) },
-    { etiqueta: 'Vigentes', valor: String(T.vig), color: C.verde },
-    { etiqueta: 'Por expirar', valor: String(T.exp), color: C.ambar },
-    { etiqueta: 'No vigentes', valor: String(T.nov), color: C.rojo },
-    { etiqueta: 'Colegios', valor: String(datos.filas.length) },
-  ]);
-  textoPdf(ctx, `Cumplimiento = (Vigentes + Por expirar) ÷ documentos con dato en el compliance. "Sin dato" (${T.sd}) y "No aplica" (${T.na}) no cuentan. Archivo: ${carga?.archivo ?? '—'}.`, { tam: 7.2, color: C.muted, italic: true });
-
-  seccionPdf(ctx, 'Cumplimiento por colegio (de menor a mayor)');
-  tablaPdf(ctx, [{ t: 'Colegio', w: 22 }, { t: 'Territorio', w: 11 }, ...COLS_CONTEO],
-    datos.filas.map(f => filaConteo(nombreColegio(f.colegio), f.t, f.pct, [f.territorio])));
-
-  const secs = porSeccion(datos, datos.filas.map(f => f.colegio));
-  seccionPdf(ctx, 'Cumplimiento por sección del portal', altoTabla(secs.length) + 6);
-  tablaPdf(ctx, [{ t: 'Sección', w: 33 }, ...COLS_CONTEO], secs.map(m => filaConteo(m.seccion, m.t, m.pct)));
-  textoPdf(ctx, NOTA_SECCIONES, { tam: 7, color: C.muted, italic: true });
-
-  seccionPdf(ctx, 'Cumplimiento por materia', altoTabla(new Set(datos.conceptos.map(c => c.materia)).size));
-  tablaPdf(ctx, [{ t: 'Materia', w: 33 }, ...COLS_CONTEO],
-    porMateria(datos, datos.filas.map(f => f.colegio)).sort((a, b) => a.pct - b.pct).map(m => filaConteo(m.materia, m.t, m.pct)));
-
-  const porExpirar: { col: string; con: string; sec: string; hasta: string | null }[] = [];
-  const noVig = new Map<string, string[]>();
-  for (const f of datos.filas) for (const c of datos.conceptos) {
-    const x = datos.celda(f.colegio, c.id);
-    if (x.s === 'exp') porExpirar.push({ col: f.colegio, con: c.nombre, sec: etiquetaSeccion(c), hasta: x.d?.vigente_hasta ?? null });
-    if (x.s === 'nov') noVig.set(c.nombre, [...(noVig.get(c.nombre) ?? []), nombreColegio(f.colegio)]);
-  }
-  if (porExpirar.length) {
-    seccionPdf(ctx, `Documentos por expirar (${porExpirar.length})`, altoTabla(porExpirar.length));
-    tablaPdf(ctx, [{ t: 'Vence', w: 10 }, { t: 'Colegio', w: 10 }, { t: 'Documento', w: 50 }, { t: 'Sección', w: 15 }],
-      porExpirar.sort((a, b) => (a.hasta ?? '9').localeCompare(b.hasta ?? '9'))
-        .map(p => [{ v: fechaMx(p.hasta), bold: true, color: C.ambar }, nombreColegio(p.col), p.con, { v: p.sec, color: C.muted }]));
-  }
-  if (noVig.size) {
-    seccionPdf(ctx, 'Documentos no vigentes — en cuántos colegios');
-    tablaPdf(ctx, [{ t: 'Documento', w: 40 }, { t: 'Colegios', w: 7, align: 'center' }, { t: 'Cuáles', w: 53 }],
-      [...noVig.entries()].sort((a, b) => b[1].length - a[1].length)
-        .map(([con, cols]) => [con, { v: String(cols.length), bold: true, color: C.rojo }, cols.join(', ')]), { tam: 7, ajustar: true });
-  }
-  cerrarPdf(ctx);
-  ctx.doc.save(`Reporte_General_Vigencias_CN_${carga?.fecha_corte ?? 'corte'}.pdf`);
-  return ctx.doc;
+  return pdfGeneralPorSecciones(datos, carga, alcance, false);
 }
 
 /** Reporte de Vigencias de un colegio */
@@ -212,12 +162,23 @@ export async function generarPDFVigenciasColegio(datos: DatosVigencias, colegio:
 
 /** Seguimiento de Vigencias Compliance — versión compacta para la mesa de seguimiento con la ORS-SER */
 export async function generarPDFSeguimientoCompliance(datos: DatosVigencias, carga?: CargaV | null, alcance = 'Nivel nacional') {
+  return pdfGeneralPorSecciones(datos, carga, alcance, true);
+}
+
+/** Reporte general por secciones del portal. conOrs: versión para la mesa con la ORS-SER (logo y leyenda) */
+async function pdfGeneralPorSecciones(datos: DatosVigencias, carga: CargaV | null | undefined, alcance: string, conOrs: boolean) {
   const corte = fechaMx(carga?.fecha_corte);
-  const ctx = await crearPdfInstitucional({
+  const fc = (carga?.fecha_corte ?? '').slice(0, 10) || 'sin-corte';
+  const ctx = await crearPdfInstitucional(conOrs ? {
     titulo: 'Seguimiento de Vigencias Compliance',
     subtitulo: `Mesa de seguimiento Mano Amiga · ORS-SER · ${alcance} · Corte: ${corte} · Emitido el ${hoyMx()}`,
     logoAliado: ORS,
-    referencia: `CN-SEG-${(carga?.fecha_corte ?? '').slice(0, 10) || 'sin-corte'}`,
+    referencia: `CN-SEG-${fc}`,
+    orientacion: 'l',
+  } : {
+    titulo: 'Reporte General de Vigencias',
+    subtitulo: `Cumplimiento Normativo · ${alcance} · Corte del compliance: ${corte} · Emitido el ${hoyMx()}`,
+    referencia: `CN-VIG-${fc}`,
     orientacion: 'l',
   });
   // Totales solo con los conceptos del portal (sin "Otros")
@@ -285,7 +246,7 @@ export async function generarPDFSeguimientoCompliance(datos: DatosVigencias, car
         .map(([con, cols]) => [con, { v: String(cols.length), bold: true, color: C.rojo }, cols.join(', ')]), { tam: 7, ajustar: true });
   }
   cerrarPdf(ctx);
-  ctx.doc.save(`Seguimiento_Vigencias_Compliance_${carga?.fecha_corte ?? 'corte'}.pdf`);
+  ctx.doc.save(conOrs ? `Seguimiento_Vigencias_Compliance_${carga?.fecha_corte ?? 'corte'}.pdf` : `Reporte_General_Vigencias_CN_${carga?.fecha_corte ?? 'corte'}.pdf`);
   return ctx.doc;
 }
 
