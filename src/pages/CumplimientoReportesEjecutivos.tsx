@@ -8,7 +8,7 @@ import { COLEGIOS } from '@/lib/colegios';
 import { LoadingBlock, ErrorBlock, HOJA_POR_COLEGIO } from '@/lib/complianceShared';
 import { generarExcelMatrizBase } from '@/lib/reportesCumplimiento';
 import {
-  calcularVigencias, generarPDFVigenciasGeneral, generarPDFSeguimientoCompliance, generarPDFVigenciasColegio, generarExcelVigencias, COLEGIOS_MA,
+  calcularVigencias, generarPDFVigenciasGeneral, generarPDFSeguimientoCompliance, generarPDFSeguimientoColegio, generarPDFVigenciasColegio, generarExcelVigencias, COLEGIOS_MA,
   type ConceptoV, type DocV, type CargaV,
 } from '@/lib/reportesVigencias';
 import { usePermissions } from '@/hooks/usePermissions';
@@ -72,10 +72,8 @@ export default function CumplimientoReportesEjecutivos() {
     if (!data.docs.length) { toast.error('Aún no hay una carga del compliance'); return; }
     setGenerando('seguimiento');
     try {
-      const d = colegioFiltro !== 'Todos'
-        ? calcularVigencias(data.conceptos, data.docs, data.excepciones, colegiosAlcance.filter(c => c.colegio === colegioFiltro).map(c => ({ colegio: c.colegio, territorio: c.territorio })))
-        : datos;
-      await generarPDFSeguimientoCompliance(d, data.carga, alcanceLabel);
+      if (colegioFiltro !== 'Todos') await generarPDFSeguimientoColegio(calcularVigencias(data.conceptos, data.docs, data.excepciones), colegioFiltro, data.carga);
+      else await generarPDFSeguimientoCompliance(datos, data.carga, alcanceLabel);
       toast.success('Seguimiento generado');
     } catch (err: any) {
       toast.error(`No se pudo generar el seguimiento: ${err?.message ?? 'error desconocido'}`);
@@ -197,7 +195,9 @@ export default function CumplimientoReportesEjecutivos() {
                 <p className="font-bold text-[#E87722]">Seguimiento Vigencias Compliance</p>
               </div>
               <p className="text-xs text-slate-500">
-                Versión compacta para la mesa de seguimiento con la ORS-SER: avance por colegio y materia, y al final el concentrado de no vigentes y por expirar.
+                {colegioFiltro !== 'Todos'
+                  ? `Hoja compacta de ${colegioFiltro} para la mesa con la ORS-SER: avance por materia y al final el concentrado de no vigentes y por expirar.`
+                  : 'Versión compacta para la mesa con la ORS-SER: avance por colegio y materia, y al final el concentrado de no vigentes y por expirar. Elige un colegio arriba para sacarlo por colegio.'}
               </p>
             </button>
 

@@ -247,6 +247,61 @@ export async function generarPDFSeguimientoCompliance(datos: DatosVigencias, car
   return ctx.doc;
 }
 
+/** Seguimiento de Vigencias Compliance por colegio — una hoja compacta para la mesa con la ORS-SER.
+ *  `datos` debe traer todos los colegios (para el lugar en la Red). */
+export async function generarPDFSeguimientoColegio(datos: DatosVigencias, colegio: string, carga?: CargaV | null) {
+  const f = datos.filas.find(x => x.colegio === colegio);
+  if (!f) throw new Error(`Sin datos de ${colegio}`);
+  const ctx = await crearPdfInstitucional({
+    titulo: `Seguimiento de Vigencias · ${nombreColegio(colegio)}`,
+    subtitulo: `Mesa de seguimiento Mano Amiga · ORS-SER · Corte del compliance: ${fechaMx(carga?.fecha_corte)} · Emitido el ${hoyMx()}`,
+    referencia: `CN-SEG-${colegio.replace(/\s+/g, '')}`,
+  });
+  kpisPdf(ctx, [
+    { etiqueta: 'Cumplimiento', valor: f.base ? `${f.pct}%` : '—', color: colorPct(f.pct) },
+    { etiqueta: 'Vigentes', valor: String(f.t.vig), color: C.verde },
+    { etiqueta: 'Por expirar', valor: String(f.t.exp), color: C.ambar },
+    { etiqueta: 'No vigentes', valor: String(f.t.nov), color: C.rojo },
+    { etiqueta: 'Sin dato', valor: String(f.t.sd), color: C.gris },
+  ]);
+  const red = datos.total;
+  datosPdf(ctx, [
+    ['Colegio', colegio], ['Territorio', f.territorio],
+    ['Lugar en la Red', `${datos.filas.length - datos.filas.indexOf(f)} de ${datos.filas.length}`],
+    ['Promedio de la Red', `${red.pct}%`],
+  ], 4);
+
+  // Avance por materia del colegio
+  seccionPdf(ctx, 'Avance por materia');
+  tablaPdf(ctx, [
+    { t: 'Materia', w: 24 }, { t: 'Vig.', w: 6, align: 'center' }, { t: 'Por exp.', w: 7, align: 'center' },
+    { t: 'No vig.', w: 7, align: 'center' }, { t: 'S/D', w: 6, align: 'center' }, { t: 'Avance', w: 30 }, { t: '%', w: 7, align: 'right' },
+  ], porMateria(datos, [colegio]).map(m => {
+    const base = m.t.vig + m.t.exp + m.t.nov;
+    return [{ v: m.materia, bold: true }, { v: String(m.t.vig), color: C.verde }, { v: String(m.t.exp), color: C.ambar },
+      { v: String(m.t.nov), color: C.rojo }, { v: String(m.t.sd), color: C.gris },
+      base ? { v: '', barra: { pct: m.pct, color: colorPct(m.pct) } } : { v: 'sin dato en el compliance', color: C.gris },
+      base ? { v: `${m.pct}%`, bold: true, color: colorPct(m.pct) } : { v: '—', color: C.gris }];
+  }), { alto: 5.2, tam: 7 });
+
+  // Concentrado al final
+  const todos = datos.conceptos.map(c => ({ c, x: datos.celda(colegio, c.id) }));
+  const noVig = todos.filter(i => i.x.s === 'nov');
+  const porExp = todos.filter(i => i.x.s === 'exp')
+    .sort((a, b) => (a.x.d?.vigente_hasta ?? '9').localeCompare(b.x.d?.vigente_hasta ?? '9'));
+  seccionPdf(ctx, `Concentrado · No vigentes (${noVig.length})`);
+  if (noVig.length) tablaPdf(ctx, [{ t: 'Documento', w: 56 }, { t: 'Materia', w: 22 }, { t: 'Vigente hasta', w: 12 }],
+    noVig.map(({ c, x }) => [{ v: c.nombre, bold: true }, c.materia, { v: fechaMx(x.d?.vigente_hasta), color: C.rojo }]), { alto: 5.2, tam: 7 });
+  else textoPdf(ctx, 'Sin documentos no vigentes.', { color: C.muted, italic: true });
+  seccionPdf(ctx, `Concentrado · Por expirar (${porExp.length})`);
+  if (porExp.length) tablaPdf(ctx, [{ t: 'Documento', w: 56 }, { t: 'Materia', w: 22 }, { t: 'Vence', w: 12 }],
+    porExp.map(({ c, x }) => [{ v: c.nombre, bold: true }, c.materia, { v: fechaMx(x.d?.vigente_hasta), bold: true, color: C.ambar }]), { alto: 5.2, tam: 7 });
+  else textoPdf(ctx, 'Sin documentos por expirar.', { color: C.muted, italic: true });
+  cerrarPdf(ctx);
+  ctx.doc.save(`Seguimiento_Vigencias_Compliance_${colegio.replace(/\s+/g, '_')}_${carga?.fecha_corte ?? ''}.pdf`);
+  return ctx.doc;
+}
+
 const ETIQUETA: Record<EstadoCelda, string> = { vig: 'Vigente', exp: 'Por expirar', nov: 'No vigente', sd: 'Sin dato', na: 'No aplica' };
 const TONO: Record<EstadoCelda, [string, string]> = {
   vig: [XL.verdeSuave, XL.verde], exp: [XL.ambarSuave, XL.ambar], nov: [XL.rojoSuave, XL.rojo], sd: [XL.grisSuave, XL.gris], na: ['FFFFFFFF', XL.gris],
