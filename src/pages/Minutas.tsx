@@ -15,7 +15,7 @@ import { useScope, esColegioDeOficina } from '@/hooks/useScope';
 import { useAuth } from '@/lib/AuthContext';
 import { logAudit } from '@/lib/audit';
 import { fmtHora } from '@/lib/utils';
-import { leerAcuerdosDePdf } from '@/lib/leerAcuerdosPdf';
+import { leerMinutaDePdf } from '@/lib/leerAcuerdosPdf';
 import { useSharePointUpload } from '@/hooks/useSharePointUpload';
 import { TERRITORIOS, getColegiosByTerritorio } from '@/lib/colegios';
 import { useDirectorio, getGerenteFMA, getDirectorNacional } from '@/lib/directorio';
@@ -487,25 +487,35 @@ export default function Minutas({ modulo = 'obras' }: { modulo?: ModuloMinutas }
   }, [externosActivos, notifExternos, notifGerenciaCN, notifEnrique, notifCAR, notifAdminColegio,
       colegioAdmins, form.colegio, gerenteFMA, directorNacional, carPorColegioMap]);
 
-  // Al elegir el PDF se leen sus acuerdos/acciones y se precargan para revisarlos.
-  // Solo llena si todavía no hay acuerdos capturados (no pisa lo que ya escribiste).
+  // Al elegir el PDF (minuta o nota técnica) se leen el tipo, el asunto, la fecha y los acuerdos/acciones, y se precargan
+  // para revisarlos. No pisa lo que ya escribiste: el asunto solo si está vacío, la fecha solo si sigue
+  // en la de hoy (la que trae por default) y los acuerdos solo si todavía no hay ninguno capturado.
   const elegirPdf = async (f: File | null) => {
     setFile(f);
     setLecturaPdf(null);
     if (!f) return;
     const yaHay = acuerdosForm.some(a => a.descripcion.trim());
-    if (yaHay) return;
     setLecturaPdf({ estado: 'leyendo' });
     try {
-      const leidos = await leerAcuerdosDePdf(f);
-      if (leidos.length) {
+      const { acuerdos: leidos, asunto, fecha, tipo } = await leerMinutaDePdf(f);
+      const hoy = format(new Date(), 'yyyy-MM-dd');
+      if (!editItem) setForm(prev => {
+        const sig = { ...prev };
+        if (tipo) sig.tipo = tipo;
+        if (asunto && !prev.asunto.trim()) sig.asunto = asunto.slice(0, 200);
+        if (fecha && prev.fecha === hoy) sig.fecha = fecha;
+        return sig;
+      });
+      if (!yaHay && leidos.length) {
         setAcuerdosForm(leidos);
         setLecturaPdf({ estado: 'ok', n: leidos.length });
-        toast.success(`Se detectaron ${leidos.length} acuerdo${leidos.length !== 1 ? 's' : ''} en el PDF`, { description: 'Revísalos arriba antes de guardar.' });
-      } else setLecturaPdf({ estado: 'nada' });
+      } else setLecturaPdf(yaHay ? null : { estado: 'nada' });
+      const partes = [...(asunto ? ['asunto'] : []), ...(fecha ? ['fecha'] : []),
+        ...(!yaHay && leidos.length ? [`${leidos.length} acuerdo${leidos.length !== 1 ? 's' : ''}`] : [])];
+      if (partes.length) toast.success(`Se leyó del PDF: ${partes.join(', ')}`, { description: 'Revísalo antes de guardar.' });
     } catch (e) {
-      console.error('Lectura de acuerdos del PDF:', e);
-      setLecturaPdf({ estado: 'nada' });
+      console.error('Lectura del PDF de la minuta:', e);
+      setLecturaPdf(yaHay ? null : { estado: 'nada' });
     }
   };
 

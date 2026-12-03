@@ -62,13 +62,16 @@ export function extraerAcuerdos(trozos: Trozo[], anioRef?: number): AcuerdoLeido
   let iEnc = -1;
   for (let i = iTitulo; i < Math.min(filas.length, iTitulo + 6); i++) {
     const t = sinAcentos(textoFila(filas[i])).toLowerCase();
-    if (t.includes('responsable') && t.includes('fecha')) { iEnc = i; break; }
+    if (t.includes('responsable') && (t.includes('fecha') || t.includes('prioridad'))) { iEnc = i; break; }
   }
   if (iEnc < 0) return [];
   const enc = filas[iEnc].trozos;
   const xDe = (re: RegExp) => enc.find(t => re.test(sinAcentos(t.str).toLowerCase()))?.x;
   const xResp = xDe(/responsable/);
-  const xFecha = xDe(/fecha/);
+  // Minutas: columna "Fecha". Notas técnicas: columna "Prioridad" (va como nota en la descripción).
+  const xFechaCol = xDe(/fecha/);
+  const esPrioridad = xFechaCol == null;
+  const xFecha = xFechaCol ?? xDe(/prioridad/);
   const xDesc = xDe(/acuerdo|accion|compromiso/) ?? (enc[1]?.x ?? enc[0].x + 30);
   if (xResp == null || xFecha == null) return [];
   const xNum = enc[0].x;
@@ -77,7 +80,7 @@ export function extraerAcuerdos(trozos: Trozo[], anioRef?: number): AcuerdoLeido
   // columna puede empezar antes que su título. Por eso los cortes van a la mitad entre título y título.
   const corteResp = (xDesc + xResp) / 2;
   const corteFecha = (xResp + xFecha) / 2;
-  const esEncabezado = (t: string) => { const n = sinAcentos(t).toLowerCase(); return n.includes('responsable') && n.includes('fecha'); };
+  const esEncabezado = (t: string) => { const n = sinAcentos(t).toLowerCase(); return n.includes('responsable') && (n.includes('fecha') || n.includes('prioridad')); };
 
   // 3) Renglones de la tabla hasta la siguiente sección
   const salida: { desc: string[]; resp: string[]; fecha: string[] }[] = [];
@@ -105,6 +108,7 @@ export function extraerAcuerdos(trozos: Trozo[], anioRef?: number): AcuerdoLeido
       const desc = limpio(r.desc.join(' '));
       const resp = limpio(r.resp.join(' ').replace(/\s*\/\s*/g, ' / '));
       const fechaTxt = limpio(r.fecha.join(' ').replace(/-\s+/g, '-'));
+      if (esPrioridad) return { descripcion: desc + (fechaTxt ? ` (Prioridad: ${fechaTxt})` : ''), responsable: resp, fecha_compromiso: '', hora_compromiso: '' };
       // "A definir en la reunión del 26-nov", "Por confirmar"… no son fechas de compromiso
       const sinFecha = /^(a definir|por definir|por confirmar|pendiente|no especificad)/i.test(sinAcentos(fechaTxt));
       const { fecha, hora } = sinFecha ? { fecha: '', hora: '' } : leerFecha(fechaTxt, anioRef);
@@ -115,8 +119,51 @@ export function extraerAcuerdos(trozos: Trozo[], anioRef?: number): AcuerdoLeido
     .filter(r => r.descripcion);
 }
 
-/** Lee el archivo PDF en el navegador y regresa los acuerdos encontrados. */
-export async function leerAcuerdosDePdf(archivo: File): Promise<AcuerdoLeido[]> {
+/** Asunto y fecha de la minuta / nota técnica, tomados de "1. Datos generales"
+ *  (renglón "Reunión" / "Asunto" / "Tema" y renglón "Fecha"); si no hay renglón de asunto,
+ *  se usa el título que va debajo de "MINUTA DE REUNIÓN" / "NOTA TÉCNICA". */
+export function extraerDatosMinuta(trozos: Trozo[], anioRef?: number): { asunto: string; fecha: string; tipo: 'minuta' | 'nota_tecnica' | '' } {
+  const filas = renglones(trozos).filter(f => !/juntos transformando vidas/i.test(textoFila(f)));
+  const iDatos = filas.findIndex(f => /^\d+\.?\s*datos generales/i.test(sinAcentos(textoFila(f))));
+  // Valor de un renglón etiqueta/valor: lo que está a la derecha de la etiqueta, más los renglones
+  // siguientes que continúan el valor (sin etiqueta propia a la izquierda).
+  const valorDe = (re: RegExp) => {
+    if (iDatos < 0) return '';
+    for (let i = iDatos + 1; i < Math.min(filas.length, iDatos + 25); i++) {
+      const f = filas[i], et = f.trozos[0];
+      if (/^\d+\.\s+\S/.test(textoFila(f))) break;              // "2. Participantes"
+      if (!re.test(sinAcentos(et.str.trim()).toLowerCase())) continue;
+      const xVal = f.trozos[1]?.x ?? et.x + 40;
+      const partes = f.trozos.slice(1).map(t => t.str);
+      for (let j = i + 1; j < filas.length; j++) {
+        const g = filas[j];
+        if (g.pagina !== f.pagina || g.trozos[0].x < xVal - 8) break;
+        partes.push(...g.trozos.map(t => t.str));
+      }
+      return limpio(partes.join(' '));
+    }
+    return '';
+  };
+  let asunto = valorDe(/^(reunion|asunto|tema)$/);
+  if (!asunto) {
+    const iTit = filas.findIndex(f => /^(minuta de reunion|nota tecnica)/i.test(sinAcentos(textoFila(f))));
+    if (iTit >= 0) {
+      const lineas: string[] = [];
+      for (let i = iTit + 1; i < filas.length && i < iTit + 4; i++) {
+        const t = textoFila(filas[i]);
+        if (/^\d+\.?\s/.test(t)) break;
+        lineas.push(t);
+      }
+      asunto = limpio(lineas.join(' '));
+    }
+  }
+  const { fecha } = leerFecha(valorDe(/^fecha/), anioRef);
+  const encabezado = sinAcentos(filas.slice(0, 6).map(textoFila).join(' ')).toLowerCase();
+  const tipo = encabezado.includes('nota tecnica') ? 'nota_tecnica' : encabezado.includes('minuta') ? 'minuta' : '';
+  return { asunto, fecha, tipo };
+}
+
+async function leerTrozos(archivo: File): Promise<Trozo[]> {
   const pdfjs = await import('pdfjs-dist');
   const worker = (await import('pdfjs-dist/build/pdf.worker.min.mjs?url')).default;
   pdfjs.GlobalWorkerOptions.workerSrc = worker;
@@ -130,5 +177,16 @@ export async function leerAcuerdosDePdf(archivo: File): Promise<AcuerdoLeido[]> 
       trozos.push({ str: it.str, x: it.transform[4], y: it.transform[5], pagina: p });
     }
   }
-  return extraerAcuerdos(trozos);
+  return trozos;
+}
+
+/** Lee el archivo PDF en el navegador y regresa los acuerdos encontrados. */
+export async function leerAcuerdosDePdf(archivo: File): Promise<AcuerdoLeido[]> {
+  return extraerAcuerdos(await leerTrozos(archivo));
+}
+
+/** Lee del PDF (minuta o nota técnica) los acuerdos/acciones, el asunto, la fecha y el tipo de documento. */
+export async function leerMinutaDePdf(archivo: File): Promise<{ acuerdos: AcuerdoLeido[]; asunto: string; fecha: string; tipo: 'minuta' | 'nota_tecnica' | '' }> {
+  const trozos = await leerTrozos(archivo);
+  return { acuerdos: extraerAcuerdos(trozos), ...extraerDatosMinuta(trozos) };
 }
