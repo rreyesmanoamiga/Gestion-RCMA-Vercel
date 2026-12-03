@@ -1,3 +1,4 @@
+import { C, crearPdfInstitucional, kpisPdf, seccionPdf, tablaPdf, textoPdf, datosPdf, cerrarPdf, asegurar } from '@/lib/pdfInstitucional';
 import { FIRMA_RCMA_SRC, FIRMA_RCMA_PROPORCION } from '@/lib/firmaRcma';
 import React, { useState, useMemo } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
@@ -14,7 +15,6 @@ import {
   Package, Truck, ClipboardList, ExternalLink, Download,
   ShieldCheck, Clock, AlertCircle, ChevronDown, ChevronUp, Upload, FileArchive,
 } from 'lucide-react';
-import { logoCuadradoDataURL } from '@/lib/logoPdf';
 
 const REQ_PAGE_SIZE = 20;
 
@@ -79,207 +79,86 @@ async function generarFolio(): Promise<string> {
 // a OneDrive). Antes eran dos funciones separadas y la de auto-subida nunca
 // se terminó de implementar (siempre regresaba null).
 async function construirPDFRequisicion(req: Requisicion, items: ReqItem[], autorizado = false): Promise<any | null> {
-  let JsPDF = (window as any).jspdf?.jsPDF;
-  if (!JsPDF) {
-    await new Promise<void>((res, rej) => {
-      const s = document.createElement('script');
-      s.src = 'https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js';
-      s.onload = () => res(); s.onerror = () => rej(new Error('No se pudo cargar jsPDF'));
-      document.head.appendChild(s);
-    }).catch(() => null);
-    JsPDF = (window as any).jspdf?.jsPDF;
-  }
-  if (!JsPDF) { return null; }
-
-  const doc = new JsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
-  const W = 210; let y = 0;
-  const now     = format(new Date(), "d 'de' MMMM 'de' yyyy", { locale: es });
-  const nowFull = format(new Date(), "d 'de' MMMM 'de' yyyy, HH:mm 'hrs'", { locale: es });
-
-  // ── HEADER — mismo estilo que Reporte General ─────────────────────────
-  doc.setFillColor(15, 23, 42); doc.rect(0, 0, W, 35, 'F');
-  doc.setFillColor(13, 138, 126); doc.rect(0, 0, 4, 35, 'F');
-  doc.setFontSize(16); doc.setFont('helvetica', 'bold'); doc.setTextColor(255, 255, 255);
-  doc.text('Requisición de Insumos', 14, 14);
-  doc.setFontSize(9); doc.setFont('helvetica', 'normal'); doc.setTextColor(180, 180, 200);
-  doc.text('Sistema RCMA  ·  FMA Oficina Monterrey  ·  Generado el ' + now, 14, 22);
-  doc.setFontSize(8); doc.setTextColor(100, 116, 139);
-  doc.text('Documento confidencial — solo para uso interno', 14, 29);
-
-  // Logo arriba a la derecha
-  try {
-    const logoImg = await new Promise<string>((res, rej) => {
-      const img = new Image(); img.crossOrigin = 'anonymous';
-      img.onload = () => res(logoCuadradoDataURL(img));
-      img.onerror = rej; img.src = '/logo.png';
-    });
-    doc.addImage(logoImg, 'PNG', W - 38, 3, 22, 22);
-  } catch { /* sin logo */ }
-
-  // Folio badge pequeño — justo abajo del logo
-  doc.setFillColor(13, 138, 126); doc.roundedRect(W - 38, 27, 22, 6, 1, 1, 'F');
-  doc.setFontSize(6.5); doc.setFont('helvetica', 'bold'); doc.setTextColor(255, 255, 255);
-  doc.text(req.folio, W - 27, 31.5, { align: 'center' });
-  y = 44;
-
-  // ── DATOS GENERALES ───────────────────────────────────────────────────
-  doc.setFillColor(241, 245, 249); doc.rect(12, y, W - 24, 30, 'F');
-  doc.setDrawColor(220, 220, 230); doc.setLineWidth(0.3); doc.rect(12, y, W - 24, 30, 'D');
-
-  doc.setFontSize(7); doc.setFont('helvetica', 'bold'); doc.setTextColor(100, 116, 139);
-  doc.text('PROVEEDOR(ES)', 16, y + 5);
-  doc.setFontSize(9); doc.setFont('helvetica', 'bold'); doc.setTextColor(15, 23, 42);
-  doc.text((req.proveedores_nombres ?? []).join(', ') || '—', 16, y + 11);
-
-  doc.setFontSize(7); doc.setFont('helvetica', 'bold'); doc.setTextColor(100, 116, 139);
-  doc.text('ESTATUS', 115, y + 5);
-  doc.setFontSize(9); doc.setFont('helvetica', 'bold'); doc.setTextColor(15, 23, 42);
-  doc.text(ESTATUS_CFG[req.estatus]?.label ?? req.estatus, 115, y + 11);
-
-  doc.setFontSize(7); doc.setFont('helvetica', 'bold'); doc.setTextColor(100, 116, 139);
-  doc.text('ELABORÓ / SOLICITÓ', 16, y + 18);
-  doc.setFontSize(8.5); doc.setFont('helvetica', 'bold'); doc.setTextColor(15, 23, 42);
-  doc.text('Ricardo Joanathan Reyes Medina', 16, y + 24);
-  doc.setFontSize(7.5); doc.setFont('helvetica', 'normal'); doc.setTextColor(80, 80, 80);
-  doc.text('Coordinador de Obras y Mantenimiento RCMA', 16, y + 29);
-  doc.setLineWidth(0.2);
-  y += 38;
-
-  if (req.notas) {
-    doc.setFontSize(7.5); doc.setFont('helvetica', 'italic'); doc.setTextColor(80, 80, 80);
-    doc.text('Notas: ' + req.notas, 14, y); y += 8;
-  }
-
-  // ── TABLA DE PRODUCTOS ────────────────────────────────────────────────
-  doc.setFontSize(9); doc.setFont('helvetica', 'bold'); doc.setTextColor(15, 23, 42);
-  doc.text('Detalle de Productos', 14, y); y += 4;
-  doc.setDrawColor(220, 220, 220); doc.line(14, y, W - 14, y); y += 5;
-
-  const drawTableHeader = () => {
-    doc.setFillColor(15, 23, 42); doc.rect(12, y - 4, W - 24, 9, 'F');
-    doc.setFontSize(7.5); doc.setFont('helvetica', 'bold'); doc.setTextColor(255, 255, 255);
-    doc.text('Producto', 16, y + 1);
-    doc.text('Unidad',   102, y + 1);
-    doc.text('Cant.',    124, y + 1);
-    if (autorizado) {
-      doc.text('P. Unit.',  146, y + 1);
-      doc.text('Subtotal',  W - 16, y + 1, { align: 'right' });
-    }
-    y += 10;
-    doc.setFont('helvetica', 'normal'); doc.setTextColor(30, 30, 30);
-  };
-  drawTableHeader();
-
-  let totalCalc = 0;
-  items.forEach((it, i) => {
-    if (y > 252) { doc.addPage(); y = 20; drawTableHeader(); }
-    if (i % 2 === 0) { doc.setFillColor(248, 250, 252); doc.rect(12, y - 5, W - 24, 9, 'F'); }
-    doc.setFontSize(8); doc.setFont('helvetica', 'bold'); doc.setTextColor(15, 23, 42);
-    const nom = String(it.nombre_producto ?? '');
-    doc.text(nom.length > 44 ? nom.slice(0, 42) + '…' : nom, 16, y);
-    doc.setFontSize(8); doc.setFont('helvetica', 'normal'); doc.setTextColor(30, 30, 30);
-    doc.text(String(it.unidad ?? ''), 102, y);
-    doc.text(String(it.cantidad ?? ''), 126, y, { align: 'center' });
-    if (autorizado) {
-      const precio = it.precio_cotizado ?? 0;
-      const sub    = precio * it.cantidad;
-      totalCalc   += sub;
-      doc.text(precio ? fmtMXN(precio) : '—', 152, y, { align: 'right' });
-      doc.setFont('helvetica', 'bold');
-      doc.text(precio ? fmtMXN(sub) : '—', W - 16, y, { align: 'right' });
-    }
-    y += 8.5;
+  // Formato institucional (mismo diseño que Ticket MAS / Solicitud de Proyecto)
+  const now = format(new Date(), "d 'de' MMMM 'de' yyyy", { locale: es });
+  const ctx = await crearPdfInstitucional({
+    titulo: autorizado ? 'Autorización de Suministros' : 'Requisición de Insumos',
+    subtitulo: `FMA Oficina Monterrey · Coordinación de Obras y Mantenimiento · ${now}`,
+    referencia: req.folio,
   });
+  const { doc, W, M } = ctx;
+  const ivaPct  = req.iva_porcentaje ?? 0;
+  const subCalc = items.reduce((s, it) => s + (it.precio_cotizado ?? 0) * it.cantidad, 0);
+  const subtot  = req.total_cotizado ?? subCalc;
+  const ivaAmt  = subtot * (ivaPct / 100);
+  const totalCV = req.total_con_iva ?? (subtot + ivaAmt);
+  kpisPdf(ctx, [
+    { etiqueta: 'Folio', valor: req.folio, folio: true },
+    { etiqueta: 'Estatus', valor: ESTATUS_CFG[req.estatus]?.label ?? req.estatus },
+    { etiqueta: 'Productos', valor: String(items.length) },
+    autorizado ? { etiqueta: 'Total con IVA', valor: fmtMXN(totalCV), color: C.verde } : { etiqueta: 'Fecha', valor: now },
+  ]);
+
+  seccionPdf(ctx, 'Datos generales');
+  datosPdf(ctx, [
+    ['Proveedor(es)', (req.proveedores_nombres ?? []).join(', ') || '—'],
+    ['Elaboró / solicitó', 'Ricardo Joanathan Reyes Medina'],
+    ['Puesto', 'Coordinador de Obras y Mantenimiento RCMA'],
+  ]);
+  if (req.notas) textoPdf(ctx, 'Notas: ' + req.notas, { tam: 8.5, color: C.muted, italic: true });
+
+  seccionPdf(ctx, `Detalle de productos (${items.length})`);
+  tablaPdf(ctx, autorizado ? [
+    { t: 'Producto', w: 44 }, { t: 'Unidad', w: 12 }, { t: 'Cant.', w: 8, align: 'center' },
+    { t: 'P. unitario', w: 14, align: 'right' }, { t: 'Subtotal', w: 16, align: 'right' },
+  ] : [{ t: 'Producto', w: 60 }, { t: 'Unidad', w: 16 }, { t: 'Cant.', w: 10, align: 'center' }],
+  items.map(it => {
+    const precio = it.precio_cotizado ?? 0;
+    const base = [{ v: String(it.nombre_producto ?? ''), bold: true }, String(it.unidad ?? ''), String(it.cantidad ?? '')];
+    return autorizado ? [...base, precio ? fmtMXN(precio) : '—', { v: precio ? fmtMXN(precio * it.cantidad) : '—', bold: true }] : base;
+  }));
 
   if (autorizado) {
-    y += 2;
-    // Línea separadora
-    doc.setDrawColor(200, 200, 200); doc.setLineWidth(0.3);
-    doc.line(100, y, W - 12, y); y += 2;
+    asegurar(ctx, 30);
+    const x = W - M - 80;
+    const fila = (t: string, v: string, fuerte = false) => {
+      doc.setFont('helvetica', fuerte ? 'bold' : 'normal'); doc.setFontSize(fuerte ? 9.5 : 8.5);
+      doc.setTextColor(fuerte ? 255 : C.ink[0], fuerte ? 255 : C.ink[1], fuerte ? 255 : C.ink[2]);
+      doc.text(t, x + 3, ctx.y + 5); doc.text(v, W - M - 3, ctx.y + 5, { align: 'right' });
+      ctx.y += 7;
+    };
+    fila('Subtotal', fmtMXN(subtot));
+    fila(`IVA (${ivaPct}%)`, fmtMXN(ivaAmt));
+    doc.setFillColor(C.navy[0], C.navy[1], C.navy[2]); doc.roundedRect(x, ctx.y, 80, 8, 1.5, 1.5, 'F');
+    doc.setFillColor(C.orange[0], C.orange[1], C.orange[2]); doc.rect(x, ctx.y, 1.3, 8, 'F');
+    fila('TOTAL A PAGAR (con IVA)', fmtMXN(totalCV), true);
+    ctx.y += 6;
 
-    const ivaPct  = req.iva_porcentaje ?? 0;
-    const subtot  = req.total_cotizado ?? totalCalc;
-    const ivaAmt  = subtot * (ivaPct / 100);
-    const totalCV = req.total_con_iva ?? (subtot + ivaAmt);
-
-    // Subtotal
-    doc.setFontSize(8); doc.setFont('helvetica', 'normal'); doc.setTextColor(80, 80, 80);
-    doc.text('Subtotal:', 130, y + 4);
-    doc.text(fmtMXN(subtot), W - 16, y + 4, { align: 'right' }); y += 7;
-
-    // IVA
-    doc.text(`IVA (${ivaPct}%):`, 130, y + 4);
-    doc.text(fmtMXN(ivaAmt), W - 16, y + 4, { align: 'right' }); y += 7;
-
-    // Total con IVA — destacado
-    doc.setFillColor(13, 138, 126); doc.rect(115, y - 3, W - 127, 12, 'F');
-    doc.setFontSize(9); doc.setFont('helvetica', 'bold'); doc.setTextColor(255, 255, 255);
-    doc.text('TOTAL A PAGAR (con IVA)', 119, y + 5);
-    doc.text(fmtMXN(totalCV), W - 16, y + 5, { align: 'right' });
-    y += 18;
-  } else { y += 10; }
-
-  // ── BLOQUE DE FIRMAS — mismo diseño que Ticket MAS, solo cuando autorizado ──
-  if (autorizado) {
-    if (y > 230) { doc.addPage(); y = 20; }
-    doc.setDrawColor(210, 210, 210); doc.setLineWidth(0.3);
-    doc.line(14, y, W - 14, y); y += 8;
-
-    const boxW  = (W - 28 - 8) / 2;   // ~86mm cada caja
-    const boxH  = 38;
-    const xL    = 14;
-    const xR    = 14 + boxW + 8;
-
-    // ── Caja izquierda: ELABORÓ (Ricardo + firma imagen) ─────────────────
-    doc.setDrawColor(203, 213, 225); doc.setLineWidth(0.4);
-    doc.rect(xL, y, boxW, boxH, 'S');
-    doc.setFontSize(7); doc.setFont('helvetica', 'bold'); doc.setTextColor(100, 116, 139);
-    doc.text('ELABORÓ Y SOLICITÓ', xL + boxW / 2, y + 5, { align: 'center' });
-
-    // Imagen de firma de Ricardo
-    try {
-      const fh = 17, fw = fh * FIRMA_RCMA_PROPORCION; // centrada y sin deformar, apoyada en la línea
-      doc.addImage(FIRMA_RCMA_SRC, 'PNG', xL + boxW / 2 - fw / 2, y + 6.5, fw, fh);
-    } catch { /* sin imagen */ }
-
-    // Línea y nombre
-    doc.setDrawColor(148, 163, 184); doc.line(xL + 4, y + boxH - 14, xL + boxW - 4, y + boxH - 14);
-    doc.setFontSize(8); doc.setFont('helvetica', 'bold'); doc.setTextColor(15, 23, 42);
-    doc.text('RICARDO JOANATHAN REYES MEDINA', xL + boxW / 2, y + boxH - 9, { align: 'center' });
-    doc.setFontSize(7); doc.setFont('helvetica', 'normal'); doc.setTextColor(100, 116, 139);
-    doc.text('Coordinador de Obras y Mantenimiento RCMA', xL + boxW / 2, y + boxH - 4, { align: 'center' });
-
-    // ── Caja derecha: AUTORIZÓ (Félix) ────────────────────────────────────
-    doc.setDrawColor(22, 163, 74); doc.setLineWidth(0.5);
-    doc.rect(xR, y, boxW, boxH, 'S');
-    doc.setFontSize(7); doc.setFont('helvetica', 'bold'); doc.setTextColor(22, 163, 74);
-    doc.text('AUTORIZÓ — VoBo', xR + boxW / 2, y + 5, { align: 'center' });
-
-    // Espacio de firma vacío con fecha de autorización
-    doc.setFontSize(8); doc.setFont('helvetica', 'normal'); doc.setTextColor(100, 116, 139);
-    doc.text('Autorizado el ' + fmtDate(req.vobo_fecha), xR + boxW / 2, y + 16, { align: 'center' });
-
-    // Línea y nombre de Félix
-    doc.setDrawColor(22, 163, 74); doc.line(xR + 4, y + boxH - 14, xR + boxW - 4, y + boxH - 14);
-    doc.setFontSize(8); doc.setFont('helvetica', 'bold'); doc.setTextColor(15, 23, 42);
-    doc.text('FÉLIX GUERRA HERRERA', xR + boxW / 2, y + boxH - 9, { align: 'center' });
-    doc.setFontSize(7); doc.setFont('helvetica', 'normal'); doc.setTextColor(100, 116, 139);
-    doc.text('Autorización de Suministros — FMA Monterrey', xR + boxW / 2, y + boxH - 4, { align: 'center' });
-
-    doc.setLineWidth(0.2);
-    y += boxH + 6;
+    // Firmas (cajas punteadas, como el Ticket MAS)
+    asegurar(ctx, 44);
+    const gap = 6, bw = (W - 2 * M - gap) / 2, bh = 38, y = ctx.y;
+    const caja = (bx: number, titulo: string, nombre: string, puesto: string, extra?: () => void) => {
+      doc.setDrawColor(203, 213, 225); doc.setLineWidth(0.3); (doc as any).setLineDashPattern([1, 1], 0);
+      doc.roundedRect(bx, y, bw, bh, 2, 2, 'S'); (doc as any).setLineDashPattern([], 0);
+      doc.setFont('helvetica', 'bold'); doc.setFontSize(6.5); doc.setTextColor(C.muted[0], C.muted[1], C.muted[2]);
+      doc.text(titulo, bx + bw / 2, y + 5, { align: 'center' });
+      extra?.();
+      doc.setDrawColor(C.gris[0], C.gris[1], C.gris[2]); doc.line(bx + 8, y + bh - 13, bx + bw - 8, y + bh - 13);
+      doc.setFont('helvetica', 'bold'); doc.setFontSize(8); doc.setTextColor(C.navy[0], C.navy[1], C.navy[2]);
+      doc.text(nombre, bx + bw / 2, y + bh - 8, { align: 'center' });
+      doc.setFont('helvetica', 'normal'); doc.setFontSize(6.8); doc.setTextColor(C.muted[0], C.muted[1], C.muted[2]);
+      doc.text(puesto, bx + bw / 2, y + bh - 4, { align: 'center' });
+    };
+    caja(M, 'ELABORÓ Y SOLICITÓ', 'Ing. Ricardo Joanathan Reyes Medina', 'Coordinador de Obras y Mantenimiento RCMA', () => {
+      try { const fh = 16, fw = fh * FIRMA_RCMA_PROPORCION; doc.addImage(FIRMA_RCMA_SRC, 'PNG', M + bw / 2 - fw / 2, y + 7, fw, fh); } catch { /* sin firma */ }
+    });
+    caja(M + bw + gap, 'AUTORIZÓ — VoBo', 'Félix Guerra Herrera', 'Autorización de Suministros — FMA Monterrey', () => {
+      doc.setFont('helvetica', 'normal'); doc.setFontSize(8); doc.setTextColor(C.verde[0], C.verde[1], C.verde[2]);
+      doc.text('Autorizado el ' + fmtDate(req.vobo_fecha), M + bw + gap + bw / 2, y + 16, { align: 'center' });
+    });
+    ctx.y = y + bh + 4;
   }
-
-  // ── FOOTER en todas las páginas — mismo estilo que Reporte General ───
-  const pages = doc.getNumberOfPages();
-  for (let i = 1; i <= pages; i++) {
-    doc.setPage(i);
-    doc.setFillColor(15, 23, 42); doc.rect(0, 286, W, 11, 'F');
-    doc.setFillColor(13, 138, 126); doc.rect(0, 286, 4, 11, 'F');
-    doc.setFontSize(7); doc.setFont('helvetica', 'normal'); doc.setTextColor(160, 160, 180);
-    doc.text('Sistema RCMA  ·  FMA Oficina Monterrey  ·  Documento confidencial', 10, 292);
-    doc.text('Pág. ' + i + ' de ' + pages, W - 14, 292, { align: 'right' });
-  }
+  cerrarPdf(ctx);
   return doc;
 }
 

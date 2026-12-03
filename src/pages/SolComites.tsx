@@ -11,6 +11,7 @@ import AccesoRestringido from '@/components/shared/AccesoRestringido';
 import {
   SOL_AREAS, SOL_ROLES_COMITE, campusSOL, cicloActual, cicloLabel, fechaCorta, fechaLarga, hoyISO, imprimirHTML, escHTML,
   type SolComite, type SolIntegrante,
+  baseCSS, bandaSOL, pieSOL,
 } from '@/lib/sol';
 import { carpetaSOL } from '@/lib/solData';
 import { CicloSelect, inputCls, labelCls, btnPrimary, btnSecondary, useSolAdmin } from '@/components/sol/SolShared';
@@ -126,16 +127,11 @@ function ComiteModal({ campus, ciclo, comite, onClose, onSaved }: {
   const imprimirF02 = () => {
     const filas = integrantes.map(i => `<tr><td><b>${escHTML(i.rol)}</b></td><td>${escHTML(i.nombre)}</td><td>${escHTML(i.puesto)}</td><td>${escHTML(i.correo)}</td><td>${escHTML(i.telefono)}</td><td>${escHTML(i.areas)}</td></tr>`).join('');
     const d = SOL_AREAS.map(a => `<tr><td>${escHTML(a)}</td><td>${escHTML(duenos[a] ?? '')}</td></tr>`).join('');
-    imprimirHTML(`<!doctype html><html><head><meta charset="utf-8"><title>Comité SOL · ${escHTML(campus.nombre)}</title><style>
-      @page{size:letter landscape;margin:12mm}*{-webkit-print-color-adjust:exact;print-color-adjust:exact}body{font-family:'Segoe UI',Arial,sans-serif;color:#1B2A3F;font-size:11px}
-      .h{display:flex;gap:14px;align-items:center;border-bottom:3px solid #ED7102;padding-bottom:8px;margin-bottom:10px}.h img{height:46px}
-      .t1{font-size:10px;letter-spacing:2px;font-weight:700;color:#ED7102}.t2{font-size:17px;font-weight:800;color:#00295A}
-      table{width:100%;border-collapse:collapse;margin:6px 0 12px}th{background:#00295A;color:#fff;font-size:9.5px;text-transform:uppercase;padding:5px 6px;text-align:left}td{border-bottom:1px solid #D8DEE6;padding:6px}
-      h3{color:#00295A;font-size:12.5px;margin:12px 0 4px}</style></head><body>
-      <div class="h"><img src="${window.location.origin}/colegio-mano-amiga.png"/><div><div class="t1">COLEGIOS MANO AMIGA · PROGRAMA SOL</div><div class="t2">Integrantes del Comité SOL</div>
-      <div>Anexo SOL-F02 · Campus: <b>${escHTML(campus.nombre)}</b> · Ciclo escolar ${cicloLabel(ciclo)}${actaFecha ? ` · Acta SOL-F05 del ${fechaLarga(actaFecha)}` : ''}</div></div></div>
-      <table><tr><th>Rol</th><th>Nombre</th><th>Puesto</th><th>Correo</th><th>Teléfono</th><th>Área(s) a cargo</th></tr>${filas}</table>
-      <h3>Dueños de área</h3><table style="max-width:600px"><tr><th>Área</th><th>Dueño(a) del área</th></tr>${d}</table></body></html>`);
+    imprimirHTML(`<!doctype html><html><head><meta charset="utf-8"><title>Comité SOL · ${escHTML(campus.nombre)}</title><style>${baseCSS('landscape')} td{padding:6px}</style></head><body>
+      ${bandaSOL('RED DE COLEGIOS MANO AMIGA · PROGRAMA SOL', 'Integrantes del Comité SOL', `Anexo SOL-F02 · Campus: ${escHTML(campus.nombre)} · Ciclo escolar ${cicloLabel(ciclo)}${actaFecha ? ` · Acta SOL-F05 del ${fechaLarga(actaFecha)}` : ''}`)}
+      <h3>Integrantes</h3><table><tr><th>Rol</th><th>Nombre</th><th>Puesto</th><th>Correo</th><th>Teléfono</th><th>Área(s) a cargo</th></tr>${filas}</table>
+      <h3>Dueños de área</h3><table style="max-width:600px"><tr><th>Área</th><th>Dueño(a) del área</th></tr>${d}</table>
+      ${pieSOL('Anexo SOL-F02')}</body></html>`);
   };
 
   return (

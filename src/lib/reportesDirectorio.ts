@@ -1,19 +1,12 @@
 import ExcelJS from 'exceljs';
+import { bandaExcel } from '@/lib/excelInstitucional';
 import type { DirectorioColegio } from '@/lib/directorio';
 
 // ─── Colores institucionales (mismos que el resto del sistema) ────────────
-const NAVY   = 'FF00295A';
-const ORANGE = 'FFED7102';
+const NAVY   = 'FF1F4E79';
+const ORANGE = 'FFE87722';
 const SKY    = 'FF4F82C2';
 const WHITE  = 'FFFFFFFF';
-
-async function cargarLogoBuffer(): Promise<ArrayBuffer | null> {
-  try {
-    const res = await fetch('/logo.png');
-    if (!res.ok) return null;
-    return await res.arrayBuffer();
-  } catch { return null; }
-}
 
 // ============================================================================
 // EXCEL — Matriz completa de Directorio, un colegio por fila, agrupado por
@@ -25,8 +18,6 @@ export async function generarExcelDirectorio(colegios: DirectorioColegio[]) {
   wb.creator = 'Sistema RCMA';
   wb.created = new Date();
 
-  const logoBuffer = await cargarLogoBuffer();
-  const logoId = logoBuffer ? wb.addImage({ buffer: logoBuffer as any, extension: 'png' }) : null;
 
   const thinBorder = { style: 'thin' as const, color: { argb: 'FFD7DCE1' } };
   const borderAll = { top: thinBorder, bottom: thinBorder, left: thinBorder, right: thinBorder };
@@ -121,26 +112,9 @@ export async function generarExcelDirectorio(colegios: DirectorioColegio[]) {
   ws.views = [{ showGridLines: false, state: 'frozen', xSplit: 2, ySplit: 8 }];
   camposFlat.forEach((f, i) => ws.getColumn(i + 1).width = f.width);
 
-  // ── Encabezado institucional (logo + título) ──
-  ws.getRow(1).height = 34;
-  ws.getRow(2).height = 20;
-  ws.getRow(3).height = 6;
-  if (logoId !== null) ws.addImage(logoId, { tl: { col: 0, row: 0 }, ext: { width: 70, height: 42 } });
-
-  ws.mergeCells(1, 4, 1, ultimaCol);
-  const t1 = ws.getCell(1, 4);
-  t1.value = 'COLEGIOS MANO AMIGA — MATRIZ DE DIRECTORIO';
-  t1.font = { bold: true, size: 13, color: { argb: NAVY }, name: 'Calibri' };
-  t1.alignment = { vertical: 'middle' };
-
-  ws.mergeCells(2, 4, 2, ultimaCol);
-  const t2 = ws.getCell(2, 4);
-  t2.value = `Generado: ${new Date().toLocaleDateString('es-MX', { day: 'numeric', month: 'long', year: 'numeric' })}   |   ${colegios.length} registros`;
-  t2.font = { bold: true, size: 10, color: { argb: ORANGE }, name: 'Calibri' };
-  t2.alignment = { vertical: 'middle' };
-
-  ws.mergeCells(3, 1, 3, ultimaCol);
-  for (let c = 1; c <= ultimaCol; c++) ws.getCell(3, c).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: ORANGE } };
+  // ── Encabezado institucional (mismo diseño que Ticket MAS / Solicitud de Proyecto) ──
+  bandaExcel(wb, ws, ultimaCol, 'Matriz de Directorio',
+    `Generado: ${new Date().toLocaleDateString('es-MX', { day: 'numeric', month: 'long', year: 'numeric' })}  ·  ${colegios.length} registros`);
 
   // ── Fila 5: nombre del grupo (mergeado sobre sus columnas) ──
   const filaGrupo = 5;

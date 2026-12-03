@@ -1,3 +1,6 @@
+import { bandaExcel } from '@/lib/excelInstitucional';
+import { bandaPdf, pieInstitucionalPdf } from '@/lib/pdfInstitucional';
+import { LOGO_MANO_AMIGA } from '@/lib/formatoInstitucional';
 import React, { useMemo } from 'react';
 import { db } from '@/lib/db';
 import { supabase } from '@/lib/supabaseClient';
@@ -42,10 +45,10 @@ type Doc = InstanceType<typeof import('jspdf').jsPDF>;
 // y de la Solicitud: franja vertical a la izquierda, secciones numeradas,
 // tarjetas blancas y pie con línea naranja.
 type RGB = [number, number, number];
-const C_NAVY:   RGB = [0, 41, 90];
-const C_NAVY2:  RGB = [31, 78, 121];
+const C_NAVY:   RGB = [31, 78, 121];
+const C_NAVY2:  RGB = [36, 89, 138];
 const C_BLUE:   RGB = [91, 135, 181];
-const C_ORANGE: RGB = [237, 113, 2];
+const C_ORANGE: RGB = [232, 119, 34];
 const C_TEXT:   RGB = [30, 41, 59];
 const C_MUTED:  RGB = [100, 116, 139];
 const C_LINE:   RGB = [226, 232, 240];
@@ -75,36 +78,6 @@ const fechaLarga = () => new Date().toLocaleDateString('es-MX', { year: 'numeric
 
 // ─── Logo horizontal Mano Amiga (recortado, sin espacio vacío) ───────────────
 interface LogoPDF { data: string; ratio: number }
-let logoCache: LogoPDF | null | undefined;
-async function cargarLogo(): Promise<LogoPDF | null> {
-  if (logoCache !== undefined) return logoCache;
-  try {
-    logoCache = await new Promise<LogoPDF>((res, rej) => {
-      const img = new Image(); img.crossOrigin = 'anonymous';
-      img.onload = () => {
-        const w = img.naturalWidth, h = img.naturalHeight;
-        const cv = document.createElement('canvas'); cv.width = w; cv.height = h;
-        const ctx = cv.getContext('2d')!; ctx.drawImage(img, 0, 0);
-        let x0 = w, y0 = h, x1 = -1, y1 = -1;
-        try {
-          const d = ctx.getImageData(0, 0, w, h).data;
-          for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-            const i = (y * w + x) * 4;
-            const vacio = d[i + 3] < 10 || (d[i] > 245 && d[i + 1] > 245 && d[i + 2] > 245);
-            if (!vacio) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
-          }
-        } catch { x0 = 0; y0 = 0; x1 = w - 1; y1 = h - 1; }
-        if (x1 < x0) { x0 = 0; y0 = 0; x1 = w - 1; y1 = h - 1; }
-        const cw = x1 - x0 + 1, ch = y1 - y0 + 1;
-        const out = document.createElement('canvas'); out.width = cw; out.height = ch;
-        out.getContext('2d')!.drawImage(cv, x0, y0, cw, ch, 0, 0, cw, ch);
-        res({ data: out.toDataURL('image/png'), ratio: cw / ch });
-      };
-      img.onerror = rej; img.src = '/colegio-mano-amiga.png';
-    });
-  } catch { logoCache = null; }
-  return logoCache;
-}
 
 // ─── Gráfica de barras horizontales ──────────────────────────────────────────
 function drawHorizontalBars(
@@ -252,70 +225,35 @@ async function loadJsPDF(): Promise<typeof import('jspdf').jsPDF> {
   return w.jspdf!.jsPDF;
 }
 
-/** Encabezado: logo a la izquierda, título grande y chip naranja con la fecha. Deja y ≈ 44. */
-async function pdfHeader(doc: Doc, W: number, title: string, subtitle: string) {
-  const logo = await cargarLogo();
-  if (logo) { const h = 15; doc.addImage(logo.data, 'PNG', 20, 11, h * logo.ratio, h); }
-  doc.setFontSize(6.8); doc.setFont('helvetica', 'bold'); doc.setTextColor(...C_ORANGE);
-  doc.text('REPORTE  ·  SISTEMA RCMA', W - 18, 12, { align: 'right', charSpace: 0.6 } as any);
-  doc.setFontSize(19); doc.setTextColor(...C_NAVY);
-  doc.text(title, W - 18, 20.5, { align: 'right' });
-  doc.setFontSize(7.6); doc.setFont('helvetica', 'bold');
-  const tw = doc.getTextWidth(subtitle) + 8;
-  doc.setFillColor(255, 243, 232); doc.roundedRect(W - 18 - tw, 23.5, tw, 6, 3, 3, 'F');
-  doc.setTextColor(194, 65, 12); doc.text(subtitle, W - 18 - tw / 2, 27.6, { align: 'center' });
-  doc.setDrawColor(...C_LINE); doc.setLineWidth(0.5); doc.line(20, 34, W - 18, 34);
+/** Encabezado institucional: franja azul con corte naranja y logo en tarjeta blanca (mismo diseño
+ *  del Ticket MAS y la Solicitud de Proyecto). Deja y ≈ 40. */
+async function pdfHeader(doc: Doc, _W: number, title: string, subtitle: string) {
+  bandaPdf(doc as any, title, subtitle + '  ·  Reporte Sistema RCMA');
 }
 
-/** Título de sección: número en recuadro naranja, título azul y línea */
+/** Título de sección institucional: encabezado gris con barra naranja a la izquierda */
 function seccionPDF(doc: Doc, y: number, W: number, numero: string | number, titulo: string): number {
-  const num = String(numero).padStart(2, '0');
-  doc.setFontSize(8); doc.setFont('helvetica', 'bold');
-  const nw = doc.getTextWidth(num) + 5;
-  doc.setFillColor(...C_ORANGE); doc.roundedRect(20, y - 4.4, nw, 6.2, 1.6, 1.6, 'F');
-  doc.setTextColor(255, 255, 255); doc.text(num, 20 + nw / 2, y, { align: 'center' });
-  doc.setFontSize(10); doc.setTextColor(...C_NAVY);
-  const t = titulo.toUpperCase();
-  doc.text(t, 20 + nw + 3, y);
-  const tx = 20 + nw + 3 + doc.getTextWidth(t) + 3;
-  doc.setDrawColor(203, 213, 225); doc.setLineWidth(0.3); doc.line(tx, y - 1.4, W - 18, y - 1.4);
+  const num = typeof numero === 'number' || /^\d+$/.test(String(numero)) ? String(numero).padStart(2, '0') + '  ·  ' : '';
+  doc.setFillColor(241, 245, 249); doc.roundedRect(20, y - 4.8, W - 38, 7, 1.5, 1.5, 'F');
+  doc.setFillColor(...C_ORANGE); doc.rect(20, y - 4.8, 1.3, 7, 'F');
+  doc.setFontSize(8); doc.setFont('helvetica', 'bold'); doc.setTextColor(...C_NAVY);
+  doc.text(num + titulo.toUpperCase(), 24, y);
   return y + 8;
 }
 
-/** Pie y franja lateral en cada hoja (omite las hojas de portada) */
+/** Pie institucional azul en cada hoja (omite las hojas de portada) */
 function pdfFooter(doc: Doc, label: string, portadas = 0) {
-  const pages = doc.getNumberOfPages();
-  for (let i = 1; i <= pages; i++) {
-    if (i <= portadas) continue;
-    doc.setPage(i);
-    const pH = (doc as any).internal.pageSize.getHeight();
-    const pW = (doc as any).internal.pageSize.getWidth();
-    // Franja lateral: azul con remate naranja
-    doc.setFillColor(...C_NAVY); doc.rect(0, 0, 5, pH * 0.78, 'F');
-    doc.setFillColor(...C_ORANGE); doc.rect(0, pH * 0.78, 5, pH * 0.22, 'F');
-    // Pie
-    doc.setDrawColor(...C_ORANGE); doc.setLineWidth(0.9); doc.line(5, pH - 11, pW, pH - 11);
-    doc.setFontSize(7); doc.setFont('helvetica', 'bold'); doc.setTextColor(...C_NAVY);
-    doc.text('Colegios Mano Amiga', 20, pH - 5);
-    const bw = doc.getTextWidth('Colegios Mano Amiga ');
-    doc.setFont('helvetica', 'normal'); doc.setTextColor(...C_MUTED);
-    doc.text('— Juntos Transformando Vidas  ·  ' + label, 20 + bw, pH - 5);
-    const pag = 'Página ' + i + ' de ' + pages;
-    doc.setFont('helvetica', 'bold'); doc.setFontSize(7);
-    const pw = doc.getTextWidth(pag) + 7;
-    doc.setFillColor(...C_NAVY); doc.roundedRect(pW - 18 - pw, pH - 8.6, pw, 5.4, 2.7, 2.7, 'F');
-    doc.setTextColor(255, 255, 255); doc.text(pag, pW - 18 - pw / 2, pH - 4.9, { align: 'center' });
-  }
+  pieInstitucionalPdf(doc as any, label.split('·')[0].trim(), portadas, 20);
 }
 
 /** Portada del Resumen General: fondo azul, círculos y 4 cifras clave */
 async function portadaPDF(doc: Doc, titulo: string[], cifras: { label: string; value: string; destacada?: boolean }[]) {
   const W = 210, H = 297;
   doc.setFillColor(...C_NAVY); doc.rect(0, 0, W, H, 'F');
-  doc.setFillColor(11, 58, 115); doc.circle(W + 20, 40, 105, 'F');
-  doc.setFillColor(44, 86, 134); doc.circle(W + 20, 40, 70, 'F');
+  doc.setFillColor(36, 89, 138); doc.circle(W + 20, 40, 105, 'F');
+  doc.setFillColor(91, 135, 181); doc.circle(W + 20, 40, 70, 'F');
   doc.setDrawColor(...C_ORANGE); doc.setLineWidth(7); doc.circle(-6, H + 4, 46, 'S');
-  const logo = await cargarLogo();
+  const logo: LogoPDF = { data: LOGO_MANO_AMIGA, ratio: 420 / 128 };
   doc.setFillColor(255, 255, 255); doc.roundedRect(18, 18, 62, 26, 4, 4, 'F');
   if (logo) { const lh = 16, lw = Math.min(54, lh * logo.ratio); doc.addImage(logo.data, 'PNG', 18 + (62 - lw) / 2, 18 + (26 - lw / logo.ratio) / 2, lw, lw / logo.ratio); }
   doc.setFontSize(8.5); doc.setFont('helvetica', 'bold'); doc.setTextColor(...C_ORANGE);
@@ -328,7 +266,7 @@ async function portadaPDF(doc: Doc, titulo: string[], cifras: { label: string; v
   cifras.slice(0, 4).forEach((c, i) => {
     const bx = 18 + (i % 2) * (bw + gx), by = top + Math.floor(i / 2) * (bh + gx);
     if (c.destacada) { doc.setFillColor(...C_ORANGE); doc.roundedRect(bx, by, bw, bh, 4, 4, 'F'); }
-    else { doc.setFillColor(15, 55, 105); doc.setDrawColor(52, 90, 140); doc.setLineWidth(0.4); doc.roundedRect(bx, by, bw, bh, 4, 4, 'FD'); }
+    else { doc.setFillColor(36, 89, 138); doc.setDrawColor(91, 135, 181); doc.setLineWidth(0.4); doc.roundedRect(bx, by, bw, bh, 4, 4, 'FD'); }
     doc.setFontSize(7); doc.setFont('helvetica', 'bold'); doc.setTextColor(...(c.destacada ? [255, 228, 204] as RGB : [147, 197, 253] as RGB));
     doc.text(c.label.toUpperCase(), bx + 6, by + 8, { charSpace: 0.4 } as any);
     doc.setFontSize(c.value.length > 10 ? 15 : 19); doc.setTextColor(255, 255, 255);
@@ -1215,12 +1153,8 @@ async function renderMatrizPro(hojas: HojaMatriz[], resRows: ResumenMatriz[], to
   const wb = new ExcelJS.Workbook();
   wb.creator = 'Sistema RCMA'; wb.created = new Date();
 
-  // Logo (si no carga, la matriz sale igual sin logo)
-  let logoId: number | null = null; let logoRatio = 3.2;
-  const logo = await cargarLogo();
-  if (logo) { logoId = wb.addImage({ base64: logo.data, extension: 'png' }); logoRatio = logo.ratio; }
 
-  const NAVY = 'FF00295A', NAVY2 = 'FF1F4E79', ORANGE = 'FFED7102', ZEBRA = 'FFF3F7FC', LINEA = 'FFE2E8F0';
+  const NAVY = 'FF1F4E79', NAVY2 = 'FF1F4E79', ORANGE = 'FFE87722', ZEBRA = 'FFF8FAFC', LINEA = 'FFE2E8F0';
   const relleno = (argb: string) => ({ type: 'pattern', pattern: 'solid', fgColor: { argb } });
   const borde = { top: { style: 'thin', color: { argb: LINEA } }, bottom: { style: 'thin', color: { argb: LINEA } }, left: { style: 'thin', color: { argb: LINEA } }, right: { style: 'thin', color: { argb: LINEA } } };
   const colorEstatus = (v: string): [string, string] | null => {
@@ -1235,31 +1169,9 @@ async function renderMatrizPro(hojas: HojaMatriz[], resRows: ResumenMatriz[], to
   const hojaDe: Record<string, any> = {};
   ORDEN_MATRIZ.forEach(n => { hojaDe[n] = wb.addWorksheet(n, { views: [{ state: 'frozen', ySplit: 4, showGridLines: false }] }); });
 
-  /** Encabezado común: fila 1 logo + título, fila 2 banda azul, fila 3 línea naranja */
+  /** Encabezado institucional (mismo diseño que Ticket MAS / Solicitud de Proyecto) */
   const encabezado = (ws: any, nCols: number, titulo: string, detalle: string) => {
-    ws.getRow(1).height = 46; ws.getRow(2).height = 20; ws.getRow(3).height = 5;
-    const desde = nCols >= 4 ? 3 : 2;
-    ws.mergeCells(1, desde, 1, nCols);
-    const t = ws.getCell(1, desde);
-    t.value = titulo; t.font = { name: 'Calibri', size: 18, bold: true, color: { argb: NAVY } };
-    t.alignment = { horizontal: 'right', vertical: 'middle' };
-    const corte = Math.max(1, Math.ceil(nCols * 0.55));
-    ws.mergeCells(2, 1, 2, corte);
-    const iz = ws.getCell(2, 1);
-    iz.value = detalle; iz.font = { name: 'Calibri', size: 10, color: { argb: 'FFFFFFFF' } };
-    iz.alignment = { horizontal: 'left', vertical: 'middle', indent: 1 };
-    if (corte < nCols) {
-      ws.mergeCells(2, corte + 1, 2, nCols);
-      const de = ws.getCell(2, corte + 1);
-      de.value = 'Matriz Sistema RCMA  ·  Coordinación de Obras y Mantenimiento';
-      de.font = { name: 'Calibri', size: 9, italic: true, color: { argb: 'FFCBD5E1' } };
-      de.alignment = { horizontal: 'right', vertical: 'middle' };
-    }
-    for (let c = 1; c <= nCols; c++) { ws.getCell(2, c).fill = relleno(NAVY); ws.getCell(3, c).fill = relleno(ORANGE); }
-    if (logoId != null) {
-      const alto = 44;
-      ws.addImage(logoId, { tl: { col: 0.12, row: 0.12 }, ext: { width: Math.round(alto * logoRatio), height: alto }, editAs: 'oneCell' });
-    }
+    bandaExcel(wb, ws, nCols, titulo, `${detalle}  ·  Matriz Sistema RCMA`);
   };
 
   hojas.forEach(h => {

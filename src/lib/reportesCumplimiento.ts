@@ -1,9 +1,11 @@
 import ExcelJS from 'exceljs';
+import { bandaExcel } from '@/lib/excelInstitucional';
+import { bandaPdf, pieInstitucionalPdf } from '@/lib/pdfInstitucional';
 
 // ─── Colores institucionales (mismos que el resto del sistema) ────────────
-const NAVY   = 'FF00295A';
-const ORANGE = 'FFED7102';
-const SKY    = 'FF4F82C2';
+const NAVY   = 'FF1F4E79';
+const ORANGE = 'FFE87722';
+const SKY    = 'FF5B87B5';
 const GREEN  = 'FF059669';
 const RED    = 'FFDC2626';
 const AMBER  = 'FFD97706';
@@ -30,14 +32,6 @@ function fmtFecha(f: string | null): string {
   return `${d}/${m}/${y}`;
 }
 
-async function cargarLogoBuffer(): Promise<ArrayBuffer | null> {
-  try {
-    const res = await fetch('/logo.png');
-    if (!res.ok) return null;
-    return await res.arrayBuffer();
-  } catch { return null; }
-}
-
 // Calcula un ancho de columna razonable según el contenido más largo, para
 // que nunca se vean las letras cortadas — con un mínimo y un máximo sensatos.
 function anchoColumna(header: string, valores: string[]): number {
@@ -55,8 +49,6 @@ export async function generarExcelCumplimiento(docs: ComplianceDocReport[]) {
   wb.creator = 'Sistema RCMA';
   wb.created = new Date();
 
-  const logoBuffer = await cargarLogoBuffer();
-  const logoId = logoBuffer ? wb.addImage({ buffer: logoBuffer as any, extension: 'png' }) : null;
 
   const hoy = new Date(); hoy.setHours(0, 0, 0, 0);
   const generadoStr = new Date().toLocaleDateString('es-MX', { day: 'numeric', month: 'long', year: 'numeric' });
@@ -69,41 +61,10 @@ export async function generarExcelCumplimiento(docs: ComplianceDocReport[]) {
     return new Date(d.fecha_limite_recepcion + 'T00:00:00') < hoy;
   };
 
+  /** Franja institucional (filas 1-3, mismo diseño del Ticket MAS / Solicitud de Proyecto); la fila 4 queda de respiro */
   const encabezado = (ws: ExcelJS.Worksheet, titulo: string, subtitulo: string, ultimaCol: number) => {
-    // Las celdas combinadas NO se desbordan hacia la derecha como una celda
-    // normal — si el título es largo pero la tabla de datos es angosta (ej.
-    // Resumen con solo 6 columnas), el texto se corta. Por eso el banner del
-    // encabezado usa un mínimo de 10 columnas de ancho, aunque la tabla de
-    // datos de abajo tenga menos.
-    const colsHeader = Math.max(ultimaCol, 10);
-
-    ws.getRow(1).height = 34;
-    ws.getRow(2).height = 20;
-    ws.getRow(3).height = 6;
-    if (logoId !== null) ws.addImage(logoId, { tl: { col: 0, row: 0 }, ext: { width: 70, height: 42 } });
-
-    ws.mergeCells(1, 4, 1, colsHeader);
-    const t1 = ws.getCell(1, 4);
-    t1.value = 'COLEGIOS MANO AMIGA — CUMPLIMIENTO NORMATIVO';
-    t1.font = { bold: true, size: 13, color: { argb: NAVY }, name: 'Calibri' };
-    t1.alignment = { vertical: 'middle' };
-
-    ws.mergeCells(2, 4, 2, colsHeader);
-    const t2 = ws.getCell(2, 4);
-    t2.value = titulo;
-    t2.font = { bold: true, size: 10, color: { argb: ORANGE }, name: 'Calibri' };
-    t2.alignment = { vertical: 'middle' };
-
-    ws.mergeCells(3, 1, 3, colsHeader);
-    for (let c = 1; c <= colsHeader; c++) ws.getCell(3, c).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: ORANGE } };
-
-    ws.mergeCells(4, 1, 4, colsHeader);
-    const sub = ws.getCell(4, 1);
-    sub.value = subtitulo;
-    sub.font = { italic: true, size: 10, color: { argb: SKY }, name: 'Calibri' };
-    sub.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF5F7FA' } };
-    sub.alignment = { horizontal: 'left', vertical: 'middle', indent: 1 };
-    ws.getRow(4).height = 20;
+    bandaExcel(wb, ws, Math.max(ultimaCol, 8), titulo.charAt(0) + titulo.slice(1).toLowerCase(), `Cumplimiento Normativo  ·  ${subtitulo}`);
+    ws.getRow(4).height = 8;
   };
 
   const FILA_TABLA = 6; // fila 5 queda como respiro antes de la tabla
@@ -251,37 +212,14 @@ async function loadJsPDF(): Promise<typeof import('jspdf').jsPDF> {
   return w.jspdf!.jsPDF;
 }
 
-async function pdfHeader(doc: Doc, W: number, subtitle: string) {
-  doc.setFillColor(0, 41, 90); doc.rect(0, 0, W, 28, 'F');
-  doc.setFillColor(237, 113, 2); doc.rect(0, 28, W, 1.2, 'F');
-  doc.setFontSize(14); doc.setFont('helvetica', 'bold'); doc.setTextColor(255, 255, 255);
-  doc.text('COLEGIOS MANO AMIGA — CUMPLIMIENTO NORMATIVO', 34, 12);
-  doc.setFontSize(9.5); doc.setFont('helvetica', 'normal'); doc.setTextColor(255, 170, 110);
-  doc.text('PROTECCIÓN CIVIL Y DONATARIAS AUTORIZADAS', 34, 19);
-  doc.setFontSize(8); doc.setTextColor(190, 200, 220);
-  doc.text(subtitle, 34, 25);
-  try {
-    const logoImg = await new Promise<string>((res, rej) => {
-      const img = new Image(); img.crossOrigin = 'anonymous';
-      img.onload = () => { const c = document.createElement('canvas'); c.width = img.width; c.height = img.height; c.getContext('2d')!.drawImage(img, 0, 0); res(c.toDataURL('image/png')); };
-      img.onerror = rej; img.src = '/logo.png';
-    });
-    doc.addImage(logoImg, 'PNG', 6, 6, 26.7, 16);
-  } catch { /* sin logo */ }
+/** Franja institucional (mismo diseño del Ticket MAS y la Solicitud de Proyecto). Deja y ≈ 40. */
+async function pdfHeader(doc: Doc, _W: number, subtitle: string) {
+  bandaPdf(doc as any, 'Cumplimiento Normativo', `Protección Civil y Donatarias Autorizadas  ·  ${subtitle}`);
 }
 
+/** Pie azul institucional en cada hoja */
 function pdfFooter(doc: Doc) {
-  const pages = doc.getNumberOfPages();
-  for (let i = 1; i <= pages; i++) {
-    doc.setPage(i);
-    const pH = (doc as any).internal.pageSize.getHeight();
-    const pW = (doc as any).internal.pageSize.getWidth();
-    doc.setDrawColor(237, 113, 2); doc.setLineWidth(0.6); doc.line(20, pH - 12, pW - 20, pH - 12);
-    doc.setFontSize(8); doc.setFont('helvetica', 'italic'); doc.setTextColor(79, 130, 194);
-    doc.text('Colegios Mano Amiga — Juntos Transformando Vidas', 20, pH - 7);
-    doc.setTextColor(140, 140, 150);
-    doc.text('Página ' + i + ' de ' + pages, pW - 20, pH - 7, { align: 'right' });
-  }
+  pieInstitucionalPdf(doc as any, 'Cumplimiento Normativo', 0, 20);
 }
 
 function estadoColor(estado: string, retrasado: boolean): [number, number, number] {
@@ -364,13 +302,13 @@ export async function generarPDFGeneralCumplimiento(opts: {
   });
   y += 30;
 
-  doc.setFillColor(0, 41, 90); doc.rect(20, y, W - 40, 7, 'F');
+  doc.setFillColor(31, 78, 121); doc.rect(20, y, W - 40, 7, 'F');
   doc.setFontSize(9); doc.setFont('helvetica', 'bold'); doc.setTextColor(255, 255, 255);
   doc.text('CUMPLIMIENTO POR COLEGIO', 23, y + 5);
   y += 7;
 
   const colX = { colegio: 23, territorio: 90, doc: 120, barra: 150, pct: W - 25 };
-  doc.setFontSize(7); doc.setTextColor(0, 41, 90); doc.setFont('helvetica', 'bold');
+  doc.setFontSize(7); doc.setTextColor(31, 78, 121); doc.setFont('helvetica', 'bold');
   doc.text('COLEGIO', colX.colegio, y + 5);
   doc.text('TERRITORIO', colX.territorio, y + 5);
   doc.text('DOCUMENTOS', colX.doc, y + 5);
@@ -389,7 +327,7 @@ export async function generarPDFGeneralCumplimiento(opts: {
 
     const barraW = 25, barraH = 2.2;
     doc.setFillColor(238, 240, 242); doc.rect(colX.barra, y + 3, barraW, barraH, 'F');
-    const color = d.pct < 40 ? [220, 38, 38] : d.pct < 80 ? [237, 113, 2] : [5, 150, 105];
+    const color = d.pct < 40 ? [220, 38, 38] : d.pct < 80 ? [232, 119, 34] : [5, 150, 105];
     doc.setFillColor(color[0], color[1], color[2]);
     doc.rect(colX.barra, y + 3, barraW * (d.pct / 100), barraH, 'F');
 
@@ -407,14 +345,14 @@ export async function generarPDFGeneralCumplimiento(opts: {
     doc.text(`Alcance: ${alcanceLabel ?? 'nivel nacional'}`, 20, hy);
     hy += 12;
 
-    doc.setFillColor(0, 41, 90); doc.rect(20, hy, W - 40, 7, 'F');
+    doc.setFillColor(31, 78, 121); doc.rect(20, hy, W - 40, 7, 'F');
     doc.setFontSize(9); doc.setFont('helvetica', 'bold'); doc.setTextColor(255, 255, 255);
     doc.text('HISTORIAL DE CUMPLIMIENTO POR AÑO', 23, hy + 5);
     hy += 7;
 
     const hCol = { año: 25, total: 80, verificados: 130, pct: W - 25 };
     doc.setFillColor(238, 243, 250); doc.rect(20, hy, W - 40, 7, 'F');
-    doc.setFontSize(7.5); doc.setTextColor(0, 41, 90); doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7.5); doc.setTextColor(31, 78, 121); doc.setFont('helvetica', 'bold');
     doc.text('AÑO', hCol.año, hy + 5);
     doc.text('DOCUMENTOS', hCol.total, hy + 5);
     doc.text('VERIFICADOS', hCol.verificados, hy + 5);
@@ -429,7 +367,7 @@ export async function generarPDFGeneralCumplimiento(opts: {
       doc.setFont('helvetica', 'normal');
       doc.text(String(h.total), hCol.total, hy + 5.5);
       doc.text(String(h.verificados), hCol.verificados, hy + 5.5);
-      const color = pct < 40 ? [220, 38, 38] : pct < 80 ? [237, 113, 2] : [5, 150, 105];
+      const color = pct < 40 ? [220, 38, 38] : pct < 80 ? [232, 119, 34] : [5, 150, 105];
       doc.setFont('helvetica', 'bold'); doc.setTextColor(color[0], color[1], color[2]);
       doc.text(`${pct}%`, hCol.pct, hy + 5.5, { align: 'right' });
       hy += 8;
@@ -499,13 +437,13 @@ export async function generarPDFColegioCumplimiento(opts: {
   });
   y += 30;
 
-  doc.setFillColor(0, 41, 90); doc.rect(20, y, W - 40, 7, 'F');
+  doc.setFillColor(31, 78, 121); doc.rect(20, y, W - 40, 7, 'F');
   doc.setFontSize(9); doc.setFont('helvetica', 'bold'); doc.setTextColor(255, 255, 255);
   doc.text('DETALLE DE DOCUMENTOS', 23, y + 5);
   y += 7;
 
   const colX = { doc: 23, materia: 95, estado: 140, fecha: W - 25 };
-  doc.setFontSize(7); doc.setTextColor(0, 41, 90); doc.setFont('helvetica', 'bold');
+  doc.setFontSize(7); doc.setTextColor(31, 78, 121); doc.setFont('helvetica', 'bold');
   doc.text('DOCUMENTO', colX.doc, y + 5);
   doc.text('MATERIA', colX.materia, y + 5);
   doc.text('ESTADO', colX.estado, y + 5);
@@ -564,30 +502,13 @@ export async function generarExcelMatrizBase(opts: {
   const wb = new ExcelJS.Workbook();
   wb.creator = 'Sistema RCMA';
   wb.created = new Date();
-  const logoBuffer = await cargarLogoBuffer();
-  const logoId = logoBuffer ? wb.addImage({ buffer: logoBuffer as any, extension: 'png' }) : null;
   const generadoStr = new Date().toLocaleDateString('es-MX', { day: 'numeric', month: 'long', year: 'numeric' });
   const FILA = 6;
   const MONEY = '"$"#,##0.00';
 
   const banner = (ws: ExcelJS.Worksheet, titulo: string, subtitulo: string, ultimaCol: number) => {
-    const cols = Math.max(ultimaCol, 10);
-    ws.getRow(1).height = 34; ws.getRow(2).height = 20; ws.getRow(3).height = 6; ws.getRow(4).height = 20;
-    if (logoId !== null) ws.addImage(logoId, { tl: { col: 0, row: 0 }, ext: { width: 70, height: 42 } });
-    ws.mergeCells(1, 3, 1, cols);
-    Object.assign(ws.getCell(1, 3), { value: 'COLEGIOS MANO AMIGA — CUMPLIMIENTO NORMATIVO' });
-    ws.getCell(1, 3).font = { bold: true, size: 13, color: { argb: NAVY }, name: 'Calibri' };
-    ws.getCell(1, 3).alignment = { vertical: 'middle' };
-    ws.mergeCells(2, 3, 2, cols);
-    ws.getCell(2, 3).value = titulo;
-    ws.getCell(2, 3).font = { bold: true, size: 10, color: { argb: ORANGE }, name: 'Calibri' };
-    ws.getCell(2, 3).alignment = { vertical: 'middle' };
-    for (let c = 1; c <= cols; c++) ws.getCell(3, c).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: ORANGE } };
-    ws.mergeCells(4, 1, 4, cols);
-    ws.getCell(4, 1).value = subtitulo;
-    ws.getCell(4, 1).font = { italic: true, size: 10, color: { argb: SKY }, name: 'Calibri' };
-    ws.getCell(4, 1).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF5F7FA' } };
-    ws.getCell(4, 1).alignment = { horizontal: 'left', vertical: 'middle', indent: 1 };
+    bandaExcel(wb, ws, Math.max(ultimaCol, 8), titulo.charAt(0) + titulo.slice(1).toLowerCase(), `Cumplimiento Normativo  ·  ${subtitulo}`);
+    ws.getRow(4).height = 8;
   };
 
   // ── Hoja 1: Catálogo base ───────────────────────────────────────────────

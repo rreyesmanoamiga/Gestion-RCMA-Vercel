@@ -99,8 +99,11 @@ export function kpisPdf(ctx: Ctx, kpis: KpiPdf[]) {
     fill(doc, i === 1 ? C.orange : C.navy); doc.rect(x + 2, y, w - 4, 0.9, 'F');
     ink(doc, C.muted); doc.setFont('helvetica', 'bold'); doc.setFontSize(5.8);
     doc.text(k.etiqueta.toUpperCase(), x + 3.5, y + 5.2, { maxWidth: w - 6 });
-    ink(doc, k.folio ? C.rojo : (k.color ?? C.navy)); doc.setFontSize(11.5);
-    doc.text(k.valor, x + 3.5, y + 11.8, { maxWidth: w - 6 });
+    // El valor va en una sola línea: si no cabe, se reduce la letra
+    ink(doc, k.folio ? C.rojo : (k.color ?? C.navy));
+    let tam = 11.5; doc.setFontSize(tam);
+    while (tam > 7 && doc.getTextWidth(k.valor) > w - 6) { tam -= 0.5; doc.setFontSize(tam); }
+    doc.text(k.valor, x + 3.5, y + 11.8);
   });
   ctx.y = y + h + 5;
 }
@@ -244,14 +247,28 @@ export function firmasPdf(ctx: Ctx, firmas: { nombre: string; puesto: string }[]
 
 /** Pie azul en todas las páginas + número de página */
 export function cerrarPdf(ctx: Ctx) {
-  const { doc, W, H, M } = ctx;
+  pieInstitucionalPdf(ctx.doc, ctx.referencia, 0, ctx.M);
+}
+
+/** Pie azul institucional para un documento jsPDF ya armado (omite las primeras `omitir` hojas, p. ej. portadas) */
+export function pieInstitucionalPdf(doc: jsPDF, referencia: string, omitir = 0, M = 14) {
   const n = doc.getNumberOfPages();
   for (let p = 1; p <= n; p++) {
+    if (p <= omitir) continue;
     doc.setPage(p);
+    const W = doc.internal.pageSize.getWidth(), H = doc.internal.pageSize.getHeight();
     fill(doc, C.navy); doc.rect(0, H - 9, W, 9, 'F');
     doc.setFont('helvetica', 'italic'); doc.setFontSize(7); ink(doc, [255, 255, 255]);
     doc.text(PIE_INSTITUCIONAL, M, H - 3.6);
     doc.setFont('helvetica', 'normal'); ink(doc, [203, 213, 225]);
-    doc.text(`${ctx.referencia} · Sistema RCMA · Pág. ${p} de ${n}`, W - M, H - 3.6, { align: 'right' });
+    doc.text(`${referencia} · Sistema RCMA · Pág. ${p} de ${n}`, W - M, H - 3.6, { align: 'right' });
   }
+}
+
+/** Franja institucional en la hoja actual de un documento jsPDF ya creado. Devuelve el alto de la franja (mm). */
+export function bandaPdf(doc: jsPDF, titulo: string, subtitulo = '', M = 14): number {
+  const W = doc.internal.pageSize.getWidth(), H = doc.internal.pageSize.getHeight();
+  const ctx: Ctx = { doc, W, H, M, y: 0, referencia: '', orientacion: W > H ? 'l' : 'p' };
+  banda(ctx, titulo, subtitulo);
+  return ctx.y;
 }

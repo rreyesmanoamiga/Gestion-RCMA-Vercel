@@ -1,3 +1,4 @@
+import { institucionalizarHoja } from '@/lib/excelInstitucional';
 import React, { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
@@ -129,6 +130,7 @@ export default function ProyectosRemanente() {
     ws.getRow(1).eachCell((c: any) => { c.font = { bold: true, color: { argb: 'FFFFFFFF' } }; c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF00295A' } }; });
     ws.getColumn(6).numFmt = '"$"#,##0.00';
     ws.autoFilter = { from: { row: 1, column: 1 }, to: { row: 1, column: 10 } };
+    institucionalizarHoja(wb, ws, 'Proyectos del Remanente', `${visibles.length} proyectos · Generado el ${new Date().toLocaleDateString('es-MX', { day: 'numeric', month: 'long', year: 'numeric' })}`);
     const buf = await wb.xlsx.writeBuffer();
     const url = URL.createObjectURL(new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
     const a = document.createElement('a'); a.href = url; a.download = `Proyectos_Remanente_${new Date().toISOString().slice(0, 10)}.xlsx`;

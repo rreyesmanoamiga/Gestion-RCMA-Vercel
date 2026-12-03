@@ -1,3 +1,4 @@
+import { pdfPendiente } from '@/lib/pdfPendiente';
 import React, { useState, useMemo, useRef, useEffect } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '@/lib/supabaseClient';
@@ -20,7 +21,6 @@ import {
 } from 'lucide-react';
 import { descargarICSPendiente } from '@/lib/icsPendiente';
 import { fmtHora } from '@/lib/utils';
-import { logoCuadradoDataURL } from '@/lib/logoPdf';
 import { useAdjuntos, SelectorFotos, subirFotos, useFotosNexus, FotosDeComentario, type FotoRef } from '@/components/nexus/FotosComentario';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
@@ -70,84 +70,9 @@ const btnOutline = "px-4 py-2 border border-slate-300 rounded-lg text-sm font-se
 
 // ── PDF ────────────────────────────────────────────────────────────────────────
 async function generarPDFPendiente(p: Pendiente, comentarios: Comentario[]) {
-  let JsPDF = (window as any).jspdf?.jsPDF;
-  if (!JsPDF) { await new Promise<void>((res, rej) => { const s = document.createElement('script'); s.src = 'https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js'; s.onload = () => res(); s.onerror = rej; document.head.appendChild(s); }).catch(()=>null); JsPDF = (window as any).jspdf?.jsPDF; }
-  if (!JsPDF) { toast.error('No se pudo cargar jsPDF'); return; }
-  const doc = new JsPDF({ orientation:'portrait', unit:'mm', format:'a4' });
-  const W = 210; let y = 0;
-  const now = format(new Date(), "d 'de' MMMM 'de' yyyy", { locale: es });
-  doc.setFillColor(15,23,42); doc.rect(0,0,W,32,'F'); doc.setFillColor(13,138,126); doc.rect(0,0,4,32,'F');
-  doc.setFontSize(14); doc.setFont('helvetica','bold'); doc.setTextColor(255,255,255); doc.text('NEXUS — Pendiente',14,13);
-  doc.setFontSize(8); doc.setFont('helvetica','normal'); doc.setTextColor(148,163,184); doc.text('Sistema RCMA  ·  Generado el '+now,14,21); doc.text('Documento confidencial — solo para uso interno',14,27);
-  try { const li=await new Promise<string>((res,rej)=>{const img=new Image();img.crossOrigin='anonymous';img.onload=()=>res(logoCuadradoDataURL(img));img.onerror=rej;img.src='/logo.png';}); doc.addImage(li,'PNG',W-38,4,22,22); } catch {}
-  y = 42;
-  // Recuadro info del pendiente
-  const PRIO_LABEL_PDF: Record<string,string> = { urgente:'URGENTE', alta:'ALTA', normal:'NORMAL', baja:'BAJA' };
-  const EST_LABEL_PDF:  Record<string,string> = { pendiente:'Pendiente', en_proceso:'En Proceso', completado:'Completado', cancelado:'Cancelado' };
-  const PRIO_RGB: Record<string,[number,number,number]> = { urgente:[220,38,38], alta:[234,88,12], normal:[37,99,235], baja:[100,116,139] };
-  const pRGB = PRIO_RGB[p.prioridad] ?? [100,116,139];
-
-  // Barra de color según prioridad
-  doc.setFillColor(...pRGB); doc.rect(12, y, 4, 42, 'F');
-  doc.setFillColor(248,250,252); doc.rect(16, y, W-28, 42, 'F');
-  doc.setDrawColor(220,220,230); doc.setLineWidth(0.3); doc.rect(12, y, W-24, 42, 'D');
-
-  // Título
-  doc.setFontSize(13); doc.setFont('helvetica','bold'); doc.setTextColor(15,23,42);
-  doc.text(p.titulo, 20, y+8);
-
-  // Badge de prioridad
-  doc.setFillColor(...pRGB); doc.roundedRect(W-46, y+3, 30, 7, 1, 1, 'F');
-  doc.setFontSize(7); doc.setFont('helvetica','bold'); doc.setTextColor(255,255,255);
-  doc.text(PRIO_LABEL_PDF[p.prioridad] ?? p.prioridad, W-31, y+8, { align:'center' });
-
-  // Info línea 1
-  doc.setFontSize(7.5); doc.setFont('helvetica','bold'); doc.setTextColor(100,116,139);
-  doc.text('Estatus:', 20, y+16);
-  doc.setFont('helvetica','normal'); doc.setTextColor(15,23,42);
-  doc.text(EST_LABEL_PDF[p.estatus] ?? p.estatus, 40, y+16);
-  doc.setFont('helvetica','bold'); doc.setTextColor(100,116,139);
-  doc.text('Tipo:', 80, y+16);
-  doc.setFont('helvetica','normal'); doc.setTextColor(15,23,42);
-  doc.text(p.tipo==='compartido'?'Compartido':'Personal', 93, y+16);
-
-  // Info línea 2 — colegio/territorio
-  if (p.colegio || p.territorio) {
-    doc.setFont('helvetica','bold'); doc.setTextColor(100,116,139);
-    doc.text('Territorio / Colegio:', 20, y+23);
-    doc.setFont('helvetica','normal'); doc.setTextColor(15,23,42);
-    doc.text(`${p.territorio ?? ''}  /  ${p.colegio ?? ''}`, 63, y+23);
-  }
-
-  // Info línea 3 — proyecto
-  if (p.proyecto_nombre) {
-    doc.setFont('helvetica','bold'); doc.setTextColor(100,116,139);
-    doc.text('Proyecto:', 20, y+30);
-    doc.setFont('helvetica','normal'); doc.setTextColor(37,99,235);
-    const pNom = p.proyecto_nombre.length > 55 ? p.proyecto_nombre.slice(0,53)+'...' : p.proyecto_nombre;
-    doc.text(pNom, 40, y+30);
-  }
-
-  // Info línea 4 — fechas
-  const fechaY = y + (p.proyecto_nombre ? 37 : (p.colegio ? 30 : 23));
-  doc.setFont('helvetica','bold'); doc.setTextColor(100,116,139);
-  if (p.fecha_limite) { doc.text('Fecha limite:', 20, fechaY); doc.setFont('helvetica','normal'); doc.setTextColor(180,90,0); doc.text(fmtDate(p.fecha_limite), 46, fechaY); }
-  if (p.completado_at) {
-    const cx = p.fecha_limite ? 90 : 20;
-    doc.setFont('helvetica','bold'); doc.setTextColor(100,116,139);
-    doc.text('Completado:', cx, fechaY);
-    doc.setFont('helvetica','normal'); doc.setTextColor(22,163,74);
-    doc.text(fmtDate(p.completado_at), cx+28, fechaY);
-  }
-  y += 50;
-  if (p.descripcion) { doc.setFontSize(8.5); doc.setFont('helvetica','normal'); doc.setTextColor(50,50,50); const lines=doc.splitTextToSize(p.descripcion,W-32) as string[]; doc.text(lines,16,y); y+=lines.length*5+8; }
-  if (comentarios.length>0) {
-    doc.setFontSize(9); doc.setFont('helvetica','bold'); doc.setTextColor(15,23,42); doc.text('Historial de comentarios',14,y); y+=5;
-    doc.setDrawColor(220,220,220); doc.line(14,y,W-14,y); y+=6;
-    comentarios.forEach((c,i)=>{ if(y>260){doc.addPage();y=20;} if(i%2===0){doc.setFillColor(248,250,252);doc.rect(12,y-4,W-24,16,'F');} doc.setFontSize(8);doc.setFont('helvetica','bold');doc.setTextColor(15,23,42);doc.text(c.autor_nombre,16,y);doc.setFontSize(7);doc.setFont('helvetica','normal');doc.setTextColor(100,116,139);doc.text(fmtFull(c.created_at),W-16,y,{align:'right'});doc.setFontSize(8.5);doc.setFont('helvetica','normal');doc.setTextColor(50,50,50);const lines=doc.splitTextToSize(c.contenido,W-32) as string[];doc.text(lines,16,y+6);y+=8+(lines.length*5); });
-  }
-  const pages=doc.getNumberOfPages(); for(let i=1;i<=pages;i++){doc.setPage(i);doc.setFillColor(15,23,42);doc.rect(0,286,W,11,'F');doc.setFillColor(13,138,126);doc.rect(0,286,4,11,'F');doc.setFontSize(7);doc.setFont('helvetica','normal');doc.setTextColor(160,160,180);doc.text('Sistema RCMA  ·  NEXUS  ·  Documento confidencial',10,292);doc.text(`Pág. ${i} de ${pages}`,W-14,292,{align:'right'});}
-  doc.save(`NEXUS-${p.titulo.replace(/\s+/g,'-').slice(0,30)}.pdf`);
+  // Formato institucional (mismo diseño que Ticket MAS / Solicitud de Proyecto)
+  await pdfPendiente(p as any, comentarios.map(c => ({ autor_nombre: c.autor_nombre, contenido: c.contenido, created_at: c.created_at })),
+    { modulo: 'NEXUS', archivo: `NEXUS-${p.titulo.replace(/\s+/g,'-').slice(0,30)}.pdf` });
 }
 
 // ── Modal ──────────────────────────────────────────────────────────────────────

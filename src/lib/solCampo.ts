@@ -14,6 +14,7 @@ import { openDB, type IDBPDatabase } from 'idb';
 import { supabase } from '@/lib/supabaseClient';
 import { subirArchivoOneDrive } from '@/hooks/useSharePointUpload';
 import { logoCuadradoDataURL } from '@/lib/logoPdf';
+import { bandaPdf, pieInstitucionalPdf } from '@/lib/pdfInstitucional';
 import { FIRMA_RCMA_SRC, FIRMA_RCMA_PROPORCION } from '@/lib/firmaRcma';
 import {
   SOL_AREAS, SOL_COMPONENTES, calcularIndice, cicloDe, fechaLarga, fechaCorta, fmtIndice, nivelSOL, NIVEL_META, tipoLabel,
@@ -207,10 +208,10 @@ export async function notificarSOL(accion: string, id: string): Promise<void> {
 
 // ── PDF institucional ────────────────────────────────────────────────────────
 type Doc = InstanceType<typeof import('jspdf').jsPDF>;
-const NAVY: [number, number, number] = [30, 41, 59];
-const ORANGE: [number, number, number] = [237, 113, 2];
+const NAVY: [number, number, number] = [31, 78, 121];
+const ORANGE: [number, number, number] = [232, 119, 34];
 const GRIS: [number, number, number] = [100, 116, 139];
-const LINEA: [number, number, number] = [214, 220, 228];
+const LINEA: [number, number, number] = [226, 232, 240];
 
 let logoCache: string | null | undefined;
 async function logoDataURL(): Promise<string | null> {
@@ -228,26 +229,20 @@ async function logoDataURL(): Promise<string | null> {
 class Hoja {
   doc: Doc; y = 0; readonly W = 215.9; readonly H = 279.4; readonly M = 14;
   constructor(doc: Doc, private titulo: string, private folio: string, private logo: string | null) { this.doc = doc; this.encabezado(); }
+  /** Franja institucional (mismo diseño del Ticket MAS y la Solicitud de Proyecto) en la primera hoja */
   encabezado() {
-    const d = this.doc;
-    d.setFillColor(...NAVY); d.rect(0, 0, this.W, 24, 'F');
-    d.setFillColor(...ORANGE); d.rect(0, 24, this.W, 1.4, 'F');
-    if (this.logo) { d.setFillColor(255, 255, 255); d.roundedRect(this.M, 3.5, 17, 17, 2, 2, 'F'); d.addImage(this.logo, 'PNG', this.M + 1, 4.5, 15, 15); }
-    d.setTextColor(253, 186, 116); d.setFont('helvetica', 'bold'); d.setFontSize(7.5);
-    d.text('COORDINACIÓN DE OBRAS Y MANTENIMIENTO RCMA · PROGRAMA SOL', this.M + 21, 9.5);
-    d.setTextColor(255, 255, 255); d.setFontSize(14); d.text(this.titulo, this.M + 21, 17);
-    d.setTextColor(...ORANGE); d.setFontSize(10); d.text(this.folio, this.W - this.M, 17, { align: 'right' });
-    this.y = 32;
+    const titulo = this.titulo.charAt(0) + this.titulo.slice(1).toLowerCase().replace(/\bsol\b/g, 'SOL');
+    this.y = bandaPdf(this.doc as any, titulo, `Programa SOL · Seguridad, Orden y Limpieza  ·  Folio ${this.folio}`) + 6;
   }
-  espacio(alto: number) { if (this.y + alto > this.H - 16) { this.doc.addPage(); this.encabezado(); } }
+  espacio(alto: number) { if (this.y + alto > this.H - 16) { this.doc.addPage(); this.y = 14; } }
   seccion(t: string) {
     this.espacio(14);
     const d = this.doc;
-    d.setFillColor(...NAVY); d.rect(this.M, this.y, this.W - 2 * this.M, 7, 'F');
-    d.setFillColor(...ORANGE); d.rect(this.M, this.y, 1.6, 7, 'F');
-    d.setTextColor(255, 255, 255); d.setFont('helvetica', 'bold'); d.setFontSize(9);
-    d.text(t.toUpperCase(), this.M + 4, this.y + 4.9);
-    this.y += 10;
+    d.setFillColor(241, 245, 249); d.roundedRect(this.M, this.y, this.W - 2 * this.M, 7, 1.5, 1.5, 'F');
+    d.setFillColor(...ORANGE); d.rect(this.M, this.y, 1.3, 7, 'F');
+    d.setTextColor(...NAVY); d.setFont('helvetica', 'bold'); d.setFontSize(8);
+    d.text(t.toUpperCase(), this.M + 4, this.y + 4.8);
+    this.y += 9.5;
   }
   texto(t: string, o: { tam?: number; color?: [number, number, number]; negrita?: boolean; sangria?: number } = {}) {
     const d = this.doc;
@@ -283,8 +278,9 @@ class Hoja {
     const d = this.doc; const gap = 3; const w = (this.W - 2 * this.M - gap * (items.length - 1)) / items.length;
     items.forEach((it, i) => {
       const x = this.M + i * (w + gap);
-      d.setDrawColor(...LINEA); d.setFillColor(255, 255, 255); d.rect(x, this.y, w, 17, 'FD');
-      d.setFillColor(...it.color); d.rect(x, this.y, w, 1.6, 'F');
+      d.setFillColor(226, 232, 240); d.roundedRect(x + 0.4, this.y + 0.6, w, 17, 2, 2, 'F');
+      d.setFillColor(255, 255, 255); d.roundedRect(x, this.y, w, 17, 2, 2, 'F');
+      d.setFillColor(...it.color); d.rect(x + 2, this.y, w - 4, 0.9, 'F');
       d.setFont('helvetica', 'bold'); d.setFontSize(15); d.setTextColor(...NAVY); d.text(it.valor, x + w / 2, this.y + 10, { align: 'center' });
       d.setFont('helvetica', 'normal'); d.setFontSize(7); d.setTextColor(...GRIS); d.text(it.etiqueta, x + w / 2, this.y + 14.5, { align: 'center' });
     });
@@ -344,11 +340,10 @@ class Hoja {
     const d = this.doc; const n = d.getNumberOfPages();
     for (let i = 1; i <= n; i++) {
       d.setPage(i);
-      d.setDrawColor(...ORANGE); d.setLineWidth(0.5); d.line(this.M, this.H - 11, this.W - this.M, this.H - 11); d.setLineWidth(0.2);
-      d.setFont('helvetica', 'bold'); d.setFontSize(7); d.setTextColor(...NAVY); d.text('COORDINACIÓN DE OBRAS Y MANTENIMIENTO RCMA', this.M, this.H - 7);
-      d.setFont('helvetica', 'normal'); d.setTextColor(...GRIS); d.text(`Página ${i} de ${n}`, this.W - this.M, this.H - 7, { align: 'right' });
-      d.setFontSize(6.5); d.text(nota, this.M, this.H - 4);
+      d.setFont('helvetica', 'normal'); d.setFontSize(6.3); d.setTextColor(...GRIS);
+      d.text(nota, this.M, this.H - 11, { maxWidth: this.W - 2 * this.M });
     }
+    pieInstitucionalPdf(d as any, this.folio, 0, this.M);
   }
 }
 

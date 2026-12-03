@@ -1,3 +1,4 @@
+import { institucionalizarHoja } from '@/lib/excelInstitucional';
 import React, { useMemo, useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
@@ -220,6 +221,7 @@ export default function ProveedoresObras() {
     ws.getRow(1).height = 24;
     ws.getColumn(8).numFmt = '"$"#,##0.00';
     ws.autoFilter = { from: { row: 1, column: 1 }, to: { row: 1, column: 15 } };
+    institucionalizarHoja(wb, ws, 'Padrón de Proveedores de Obras', `${visibles.length} proveedores · Generado el ${new Date().toLocaleDateString('es-MX', { day: 'numeric', month: 'long', year: 'numeric' })}`);
     const buf = await wb.xlsx.writeBuffer();
     const url = URL.createObjectURL(new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
     const a = document.createElement('a'); a.href = url; a.download = `Padron_Proveedores_${new Date().toISOString().slice(0, 10)}.xlsx`;

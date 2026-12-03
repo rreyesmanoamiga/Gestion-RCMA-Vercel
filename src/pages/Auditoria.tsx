@@ -1,3 +1,5 @@
+import { C, crearPdfInstitucional, kpisPdf, seccionPdf, tablaPdf, cerrarPdf } from '@/lib/pdfInstitucional';
+import { encabezadoExcel, tablaExcel, descargarExcel } from '@/lib/excelInstitucional';
 import React, { useState, useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { supabase } from '@/lib/supabaseClient';
@@ -8,112 +10,12 @@ import {
   FileDown, FileSpreadsheet, Calendar,
 } from 'lucide-react';
 import PageHeader from '@/components/shared/PageHeader';
-import { logoCuadradoDataURL } from '@/lib/logoPdf';
 
-type Doc = import('jspdf').jsPDF;
 
 const cardClass   = "bg-white rounded-xl border border-slate-200 shadow-sm p-5";
 const selectClass = "px-3 py-2 border border-slate-300 rounded-md text-sm bg-white focus:ring-2 focus:ring-slate-900 focus:outline-none";
 const btnOutline  = "inline-flex items-center gap-2 px-4 py-2 border border-slate-300 rounded-md text-sm font-bold text-slate-700 hover:bg-slate-50 transition-colors";
 const PAGE_SIZE   = 30;
-
-// ─── Helpers de exportación — mismo formato institucional que Reportes ────────
-async function loadJsPDF(): Promise<typeof import('jspdf').jsPDF> {
-  const w = window as Window & { jspdf?: { jsPDF: typeof import('jspdf').jsPDF } };
-  if (w.jspdf?.jsPDF) return w.jspdf.jsPDF;
-  await new Promise<void>((resolve, reject) => {
-    const s = document.createElement('script');
-    s.src = 'https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js';
-    s.onload = () => resolve(); s.onerror = () => reject(new Error('jsPDF load error'));
-    document.head.appendChild(s);
-  });
-  return w.jspdf!.jsPDF;
-}
-
-async function loadXLSX() {
-  type XLSXType = typeof import('xlsx');
-  const w = window as Window & { XLSX?: XLSXType; XlsxStyle?: XLSXType };
-  if (w.XLSX?.utils) return w.XLSX;
-  if (w.XlsxStyle?.utils) return w.XlsxStyle;
-  await new Promise<void>((resolve, reject) => {
-    const s = document.createElement('script');
-    s.src = 'https://unpkg.com/xlsx-js-style@1.2.0/dist/xlsx.bundle.js';
-    s.onload = () => resolve(); s.onerror = () => reject(new Error('XLSX load error'));
-    document.head.appendChild(s);
-  });
-  const lib = (w.XLSX?.utils ? w.XLSX : w.XlsxStyle) as XLSXType;
-  if (!lib?.utils) throw new Error('xlsx-js-style no cargó correctamente');
-  return lib;
-}
-
-async function pdfHeader(doc: Doc, W: number, title: string, subtitle: string) {
-  doc.setFillColor(15, 23, 42); doc.rect(0, 0, W, 28, 'F');
-  doc.setFontSize(15); doc.setFont('helvetica', 'bold'); doc.setTextColor(255, 255, 255);
-  doc.text(title, 20, 13);
-  doc.setFontSize(8.5); doc.setFont('helvetica', 'normal'); doc.setTextColor(180, 180, 200);
-  doc.text(subtitle, 20, 21);
-  try {
-    const logoImg = await new Promise<string>((res, rej) => {
-      const img = new Image(); img.crossOrigin = 'anonymous';
-      img.onload = () => res(logoCuadradoDataURL(img));
-      img.onerror = rej; img.src = '/logo.png';
-    });
-    doc.addImage(logoImg, 'PNG', W - 32, 2, 22, 22);
-  } catch { /* sin logo */ }
-}
-
-function pdfFooter(doc: Doc, label: string) {
-  const pages = doc.getNumberOfPages();
-  for (let i = 1; i <= pages; i++) {
-    doc.setPage(i);
-    const pH = (doc as any).internal.pageSize.getHeight();
-    const pW = (doc as any).internal.pageSize.getWidth();
-    doc.setFillColor(15, 23, 42); doc.rect(0, pH - 11, pW, 11, 'F');
-    doc.setFontSize(7); doc.setFont('helvetica', 'normal'); doc.setTextColor(160, 160, 180);
-    doc.text(label, 20, pH - 5);
-    doc.text('Página ' + i + ' de ' + pages, pW - 20, pH - 5, { align: 'right' });
-  }
-}
-
-function drawTable(
-  doc: Doc, y: number, W: number,
-  headers: { label: string; x: number; align?: 'left' | 'right' | 'center' }[],
-  rows: string[][],
-  maxRows = 40,
-  pageH = 297
-): number {
-  const doc2 = doc as any;
-  doc.setFillColor(241, 245, 249); doc.rect(18, y - 4, W - 36, 9, 'F');
-  doc.setFontSize(8); doc.setFont('helvetica', 'bold'); doc.setTextColor(100, 116, 139);
-  headers.forEach(h => doc.text(h.label, h.x, y, { align: h.align ?? 'left' }));
-  y += 7;
-  doc.setDrawColor(220, 220, 220); doc.line(20, y, W - 20, y); y += 2;
-  doc.setFont('helvetica', 'normal'); doc.setTextColor(30, 30, 30);
-  rows.slice(0, maxRows).forEach((row, i) => {
-    if (y > pageH - 32) { doc.addPage(); y = 20; }
-    if (i % 2 === 0) { doc.setFillColor(248, 250, 252); doc.rect(18, y - 4, W - 36, 8, 'F'); }
-    doc.setFontSize(8);
-    row.forEach((cell, ci) => {
-      const h = headers[ci];
-      const nextX = ci < headers.length - 1 ? headers[ci + 1].x : (W - 18);
-      const maxW  = nextX - h.x - 2;
-      let txt = String(cell ?? '—');
-      if (doc2.getTextWidth && doc2.getTextWidth(txt) > maxW) {
-        while (txt.length > 1 && doc2.getTextWidth(txt + '…') > maxW) {
-          txt = txt.slice(0, -1);
-        }
-        txt = txt + '…';
-      }
-      doc.text(txt, h.x, y, { align: h.align ?? 'left' });
-    });
-    y += 8;
-  });
-  if (rows.length > maxRows) {
-    y += 2; doc.setFontSize(8); doc.setTextColor(100, 116, 139);
-    doc.text(`Mostrando ${maxRows} de ${rows.length} registros.`, 20, y); y += 6;
-  }
-  return y;
-}
 
 interface AuditRow {
   id:             string;
@@ -187,99 +89,58 @@ const MODULO_LABEL: Record<string, string> = {
   tramites_cn:   'Trámites CN',
 };
 
-// ─── Export PDF: Reporte de Auditoría ─────────────────────────────────────────
+// ─── Export PDF: Reporte de Auditoría (formato institucional) ──────────────────
 async function exportAuditoriaPDF(rows: AuditRow[], desde: string, hasta: string): Promise<void> {
-  const JsPDF = await loadJsPDF();
-  const doc = new JsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
-  const W = 297;
   const rangoLabel = desde && hasta
     ? `Del ${new Date(desde + 'T12:00:00').toLocaleDateString('es-MX')} al ${new Date(hasta + 'T12:00:00').toLocaleDateString('es-MX')}`
     : 'Todos los registros';
-  await pdfHeader(doc, W, 'Reporte de Auditoría del Sistema', 'Sistema RCMA  ·  ' + rangoLabel + '  ·  Generado el ' + new Date().toLocaleDateString('es-MX', { year: 'numeric', month: 'long', day: 'numeric' }));
-  let y = 38;
-
-  const rowsData = rows.map(r => [
+  const ctx = await crearPdfInstitucional({
+    titulo: 'Reporte de Auditoría del Sistema',
+    subtitulo: `Sistema RCMA · ${rangoLabel} · Generado el ${new Date().toLocaleDateString('es-MX', { year: 'numeric', month: 'long', day: 'numeric' })}`,
+    referencia: 'AUDITORIA · Documento confidencial', orientacion: 'l',
+  });
+  const usuarios = new Set(rows.map(r => r.usuario_email ?? r.usuario_nombre)).size;
+  const modulos = new Set(rows.map(r => r.modulo)).size;
+  kpisPdf(ctx, [
+    { etiqueta: 'Registros', valor: String(rows.length) },
+    { etiqueta: 'Usuarios', valor: String(usuarios) },
+    { etiqueta: 'Módulos', valor: String(modulos) },
+    { etiqueta: 'Periodo', valor: rangoLabel },
+  ]);
+  seccionPdf(ctx, `Movimientos (${rows.length})`);
+  tablaPdf(ctx, [
+    { t: 'Fecha y hora', w: 15 }, { t: 'Acción', w: 11 }, { t: 'Módulo', w: 13 }, { t: 'Usuario', w: 18 }, { t: 'Registro', w: 28 }, { t: 'A nombre de', w: 15 },
+  ], rows.map(r => [
     new Date(r.created_at).toLocaleString('es-MX', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }),
-    esCorreccion(r) ? 'Corrección' : esVerComo(r) ? 'Ver como' : ACCION_META[r.accion]?.label ?? r.accion,
+    { v: esCorreccion(r) ? 'Corrección' : esVerComo(r) ? 'Ver como' : ACCION_META[r.accion]?.label ?? r.accion, bold: true, color: C.navy },
     MODULO_LABEL[r.modulo] ?? r.modulo,
     r.usuario_nombre ?? r.usuario_email ?? '—',
     r.registro_ref ?? '—',
     r.en_nombre_de ?? '—',
-  ]);
-
-  y = drawTable(doc, y, W, [
-    { label: 'Fecha y Hora',    x: 20  },
-    { label: 'Acción',          x: 62  },
-    { label: 'Módulo',          x: 100 },
-    { label: 'Usuario',         x: 140 },
-    { label: 'Registro',        x: 195 },
-    { label: 'A Nombre De',     x: 250 },
-  ], rowsData, 300, 210);
-
-  pdfFooter(doc, `Sistema RCMA · Colegios Mano Amiga · Documento confidencial · ${rows.length} registros`);
-  doc.save(`auditoria-sistema-${Date.now()}.pdf`);
+  ]), { alto: 5.6, tam: 7 });
+  cerrarPdf(ctx);
+  ctx.doc.save(`auditoria-sistema-${Date.now()}.pdf`);
 }
 
-// ─── Export Excel: Reporte de Auditoría ───────────────────────────────────────
+// ─── Export Excel: Reporte de Auditoría (formato institucional) ───────────────
 async function exportAuditoriaExcel(rows: AuditRow[], desde: string, hasta: string): Promise<void> {
-  const XLSX = await loadXLSX();
-  const wb   = XLSX.utils.book_new();
+  const mod: any = await import('exceljs'); const ExcelJS = mod.default ?? mod;
+  const wb = new ExcelJS.Workbook(); wb.creator = 'Sistema RCMA'; wb.created = new Date();
   const now  = new Date().toLocaleDateString('es-MX', { year: 'numeric', month: 'long', day: 'numeric' });
   const rangoLabel = desde && hasta
     ? `Del ${new Date(desde + 'T12:00:00').toLocaleDateString('es-MX')} al ${new Date(hasta + 'T12:00:00').toLocaleDateString('es-MX')}`
     : 'Todos los registros';
-
-  const bdr = {
-    top:    { style: 'thin', color: { rgb: 'FFD1D5DB' } },
-    bottom: { style: 'thin', color: { rgb: 'FFD1D5DB' } },
-    left:   { style: 'thin', color: { rgb: 'FFD1D5DB' } },
-    right:  { style: 'thin', color: { rgb: 'FFD1D5DB' } },
-  };
-  const sTitle    = { font: { bold: true, sz: 13, name: 'Calibri', color: { rgb: 'FFFFFFFF' } }, fill: { patternType: 'solid', fgColor: { rgb: 'FF0F172A' } }, alignment: { horizontal: 'left', vertical: 'center' } };
-  const sSubtitle = { font: { italic: true, sz: 9, name: 'Calibri', color: { rgb: 'FFD1D5DB' } }, fill: { patternType: 'solid', fgColor: { rgb: 'FF0F172A' } }, alignment: { horizontal: 'right', vertical: 'center' } };
-  const sHead     = { font: { bold: true, sz: 9, name: 'Calibri', color: { rgb: 'FFFFFFFF' } }, fill: { patternType: 'solid', fgColor: { rgb: 'FF1E293B' } }, alignment: { horizontal: 'center', vertical: 'center', wrapText: true }, border: bdr };
-  const sCell     = { font: { sz: 9, name: 'Calibri' }, alignment: { vertical: 'center', wrapText: true }, border: bdr };
-  const sCellAlt  = { ...sCell, fill: { patternType: 'solid', fgColor: { rgb: 'FFF8FAFC' } } };
-
-  const headers = ['Fecha y Hora', 'Acción', 'Módulo', 'Usuario', 'Correo', 'Registro Afectado', 'A Nombre De', 'Detalle'];
-  const dataRows = rows.map(r => [
+  const ws = wb.addWorksheet('Auditoría');
+  const f = encabezadoExcel(wb, ws, 'Reporte de Auditoría del Sistema', `${rangoLabel} · ${rows.length} registros · Generado el ${now}`, 8);
+  tablaExcel(ws, f, [
+    { t: 'Fecha y hora', w: 18 }, { t: 'Acción', w: 16 }, { t: 'Módulo', w: 16 }, { t: 'Usuario', w: 22 }, { t: 'Correo', w: 26 },
+    { t: 'Registro afectado', w: 30 }, { t: 'A nombre de', w: 20 }, { t: 'Detalle', w: 50 },
+  ], rows.map(r => [
     new Date(r.created_at).toLocaleString('es-MX'),
     esCorreccion(r) ? 'Corrección' : esVerComo(r) ? 'Ver como' : ACCION_META[r.accion]?.label ?? r.accion,
-    MODULO_LABEL[r.modulo] ?? r.modulo,
-    r.usuario_nombre ?? '—',
-    r.usuario_email ?? '—',
-    r.registro_ref ?? '—',
-    r.en_nombre_de ?? '—',
-    detalleTexto(r.detalle),
-  ]);
-
-  const aoa: (string | number)[][] = [
-    ['REPORTE DE AUDITORÍA DEL SISTEMA — SISTEMA RCMA', rangoLabel],
-    [],
-    headers,
-    ...dataRows,
-  ];
-
-  const ws = XLSX.utils.aoa_to_sheet(aoa);
-  ws['!merges'] = [{ s: { r: 0, c: 0 }, e: { r: 0, c: 3 } }, { s: { r: 0, c: 4 }, e: { r: 0, c: 7 } }];
-  ws['!cols'] = [{ wch: 18 }, { wch: 16 }, { wch: 16 }, { wch: 22 }, { wch: 26 }, { wch: 30 }, { wch: 20 }, { wch: 50 }];
-  ws['!rows'] = [{ hpt: 22 }, { hpt: 4 }, { hpt: 20 }];
-
-  if (ws['A1']) ws['A1'].s = sTitle;
-  if (ws['E1']) ws['E1'].s = sSubtitle;
-  headers.forEach((_, i) => {
-    const cellRef = XLSX.utils.encode_cell({ r: 2, c: i });
-    if (ws[cellRef]) ws[cellRef].s = sHead;
-  });
-  dataRows.forEach((_, ri) => {
-    headers.forEach((__, ci) => {
-      const cellRef = XLSX.utils.encode_cell({ r: 3 + ri, c: ci });
-      if (ws[cellRef]) ws[cellRef].s = ri % 2 === 0 ? sCell : sCellAlt;
-    });
-  });
-
-  XLSX.utils.book_append_sheet(wb, ws as import('xlsx').WorkSheet, '🛡️ Auditoría');
-  XLSX.writeFile(wb, `Auditoria_Sistema_RCMA_${now.replace(/\s/g, '_')}.xlsx`);
+    MODULO_LABEL[r.modulo] ?? r.modulo, r.usuario_nombre ?? '—', r.usuario_email ?? '—', r.registro_ref ?? '—', r.en_nombre_de ?? '—', detalleTexto(r.detalle),
+  ]));
+  await descargarExcel(wb, `Auditoria_Sistema_RCMA_${now.replace(/\s/g, '_')}.xlsx`);
 }
 
 export default function Auditoria() {

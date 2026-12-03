@@ -2,6 +2,7 @@
 // Reproductor (el archivo se lee de OneDrive con un link temporal), capítulos,
 // me gusta, visitas, comentarios/dudas públicos y, para la Coordinación,
 // "Quién lo vio", editar, publicar y eliminar.
+import { institucionalizarHoja } from '@/lib/excelInstitucional';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -492,6 +493,7 @@ function QuienLoVio({ video, onClose }: { video: Video; onClose: () => void }) {
       p.vista ? new Date(p.vista.ultima_at).toLocaleString('es-MX') : '']));
     ws.getRow(1).eachCell((cell: any) => { cell.font = { bold: true, color: { argb: 'FFFFFFFF' } }; cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF00295A' } }; });
     ws.autoFilter = { from: { row: 1, column: 1 }, to: { row: 1, column: 8 } };
+    institucionalizarHoja(wb, ws, `Capacitación · ${video.titulo}`, `Quién vio el video · ${filas.length} personas · Generado el ${new Date().toLocaleDateString('es-MX', { day: 'numeric', month: 'long', year: 'numeric' })}`);
     const buf = await wb.xlsx.writeBuffer();
     const url = URL.createObjectURL(new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
     const a = document.createElement('a'); a.href = url; a.download = `Quien lo vio - ${video.titulo.replace(/[\\/:*?"<>|]/g, '-').slice(0, 80)}.xlsx`; a.click();

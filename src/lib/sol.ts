@@ -15,6 +15,7 @@
 import type { WorkSheet, WorkBook, CellObject } from 'xlsx';
 import type { DirectorioColegio } from '@/lib/directorio';
 import { FIRMA_RCMA_SRC } from '@/lib/firmaRcma';
+import { LOGO_MANO_AMIGA, PIE_INSTITUCIONAL } from '@/lib/formatoInstitucional';
 
 // ── Constantes ───────────────────────────────────────────────────────────────
 export const SOL_AREAS = [
@@ -651,33 +652,45 @@ export { imprimirHTML } from '@/lib/imprimir';
 const esc = (s: unknown) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 export const escHTML = esc;
 
-const NAVY = '#00295A', ORANGE = '#ED7102', INK = '#1B2A3F', MUTED = '#5B6B7F', LINE = '#D8DEE6';
+const NAVY = '#1F4E79', ORANGE = '#E87722', INK = '#1E293B', MUTED = '#64748B', LINE = '#E2E8F0';
 
-const baseCSS = (orientacion: 'portrait' | 'landscape') => `
-  @page { size: letter ${orientacion}; margin: 12mm; }
+/** Estilos de los formatos SOL impresos — mismo diseño institucional del Ticket MAS y la Solicitud de Proyecto
+ *  (franja azul con corte naranja, logo en tarjeta blanca, secciones con barra naranja y pie azul). */
+export const baseCSS = (orientacion: 'portrait' | 'landscape') => `
+  @page { size: letter ${orientacion}; margin: 10mm 0 12mm; }
+  @page :first { margin-top: 0; }
   * { box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-  body { font-family: 'Segoe UI', Arial, sans-serif; color: ${INK}; margin: 0; font-size: 11px; }
-  .hdr { display:flex; align-items:center; gap:14px; border-bottom:3px solid ${ORANGE}; padding-bottom:8px; margin-bottom:12px; }
-  .hdr img { height:46px; }
-  .hdr .t1 { font-size:10px; letter-spacing:2px; font-weight:700; color:${ORANGE}; }
-  .hdr .t2 { font-size:17px; font-weight:800; color:${NAVY}; }
-  .hdr .t3 { font-size:10px; color:${MUTED}; }
+  body { font-family: 'Calibri','Carlito','Segoe UI', Arial, sans-serif; color: ${INK}; margin: 0; font-size: 11px; }
+  .band { background:linear-gradient(115deg,${NAVY} 0%,${NAVY} 62%,#24598a 62%,#24598a 76%,${ORANGE} 76%,${ORANGE} 100%); color:#fff; padding:16px 14mm 18px; display:flex; justify-content:space-between; align-items:center; margin-bottom:14px; }
+  .band .k { font-size:9px; letter-spacing:.2em; opacity:.8; }
+  .band h1 { font-size:20px; font-weight:800; letter-spacing:.03em; margin:0; }
+  .band .s { font-size:10px; opacity:.85; }
+  .band .logo { background:#fff; border-radius:10px; padding:6px 10px; }
+  .band .logo img { height:40px; display:block; }
+  .wrap { padding:0 14mm; }
   table { width:100%; border-collapse:collapse; margin:6px 0 12px; }
   th { background:${NAVY}; color:#fff; font-size:9.5px; text-transform:uppercase; letter-spacing:.5px; padding:5px 6px; text-align:left; }
   td { border-bottom:1px solid ${LINE}; padding:5px 6px; vertical-align:top; }
   .num { text-align:right; font-variant-numeric: tabular-nums; }
   .chip { display:inline-block; padding:2px 8px; border-radius:10px; font-weight:700; font-size:9.5px; color:#fff; }
-  h3 { color:${NAVY}; font-size:12.5px; margin:14px 0 4px; }
+  h3 { color:${NAVY}; font-size:10.5px; font-weight:800; text-transform:uppercase; letter-spacing:.07em; margin:14px 0 6px; padding:6px 12px; background:#F1F5F9; border-left:4px solid ${ORANGE}; border-radius:4px; break-after:avoid; }
   .muted { color:${MUTED}; }
-  .firmas { display:flex; gap:24px; margin-top:34px; }
+  .firmas { display:flex; gap:24px; margin-top:34px; break-inside:avoid; }
   .firmas div { flex:1; border-top:1px solid ${INK}; padding-top:4px; text-align:center; font-size:10px; }
   .foot { margin-top:14px; font-size:9px; color:${MUTED}; border-top:1px solid ${LINE}; padding-top:6px; }
+  .pieInst { position:fixed; bottom:0; left:0; right:0; height:9mm; background:${NAVY}; color:#cbd5e1; font-size:8.5px; display:flex; align-items:center; justify-content:space-between; padding:0 14mm; }
+  .pieInst em { color:#fff; }
 `;
+/** Franja institucional + apertura del contenido (cerrar con pieSOL) */
+export const bandaSOL = (kicker: string, titulo: string, subtitulo: string) =>
+  `<div class="band"><div><div class="k">${kicker}</div><h1>${titulo}</h1><div class="s">${subtitulo}</div></div><div class="logo"><img src="${LOGO_MANO_AMIGA}" alt="Mano Amiga"/></div></div><div class="wrap">`;
+/** Cierre del contenido + pie azul institucional en cada hoja */
+export const pieSOL = (referencia: string) =>
+  `</div><div class="pieInst"><em>${PIE_INSTITUCIONAL}</em><span>${referencia} · Sistema RCMA</span></div>`;
 const chip = (v: number | null | undefined) => {
   const n = nivelSOL(v ?? null);
   return `<span class="chip" style="background:${NIVEL_META[n].hex}">${n === 'na' ? '—' : fmtIndice(v)}</span>`;
 };
-const logo = () => `${window.location.origin}/colegio-mano-amiga.png`;
 
 /** Hoja Resultado + criterios observados de una inspección (para firma). */
 export function htmlResultadoInspeccion(i: SolInspeccion, resp: SolRespuesta[], campusNombre: string): string {
@@ -696,8 +709,7 @@ export function htmlResultadoInspeccion(i: SolInspeccion, resp: SolRespuesta[], 
    .grid2 { display:flex; gap:16px; } .grid2 > div { flex:1; }
    .meta td { border:none; padding:2px 6px; } .meta td:first-child { color:${MUTED}; width:130px; }
   </style></head><body>
-  <div class="hdr"><img src="${logo()}"/><div><div class="t1">COLEGIOS MANO AMIGA · PROGRAMA SOL</div>
-  <div class="t2">Resultado de la Inspección · Índice SOL</div><div class="t3">Formato SOL-F01 · Seguridad · Orden · Limpieza</div></div></div>
+  ${bandaSOL('RED DE COLEGIOS MANO AMIGA · PROGRAMA SOL', 'Resultado de la Inspección · Índice SOL', `Formato SOL-F01 · Seguridad · Orden · Limpieza · ${esc(campusNombre)}`)}
   <table class="meta"><tr><td>Campus</td><td><b>${esc(campusNombre)}</b></td><td>Territorio</td><td>${esc(i.territorio ?? '')}</td></tr>
   <tr><td>Fecha</td><td>${fechaLarga(i.fecha)}</td><td>Tipo</td><td>${esc(tipoLabel(i.tipo))}</td></tr>
   <tr><td>Inspector(es)</td><td>${esc(i.inspectores ?? '')}</td><td>Ciclo</td><td>${cicloLabel(i.ciclo)}${i.trimestre ? ` · T${i.trimestre}` : ''}</td></tr></table>
@@ -710,6 +722,7 @@ export function htmlResultadoInspeccion(i: SolInspeccion, resp: SolRespuesta[], 
   ${obs.length ? `<table><tr><th>No.</th><th>Área</th><th>Tipo</th><th>Criterio</th><th class="num">Cal.</th><th>Observación</th></tr>${filasObs}</table>` : '<p class="muted">Sin criterios observados.</p>'}
   <div class="firmas"><div>Nombre y firma del inspector</div><div>Nombre y firma del Director de campus<br/>${esc(i.director ?? '')}</div><div>Nombre y firma del Coordinador del Comité SOL</div></div>
   <div class="foot">Sistema RCMA · Programa SOL · Generado el ${fechaLarga(hoyISO())}</div>
+  ${pieSOL('SOL-F01')}
   </body></html>`;
 }
 
@@ -736,9 +749,7 @@ export function htmlReporteTrimestral(ciclo: string, trimestre: number, filas: F
     <td class="num">${f.tarjetasPendientes}${f.tarjetasVencidas ? ` <span style="color:#C62828">(${f.tarjetasVencidas} venc.)</span>` : ''}</td></tr>`).join('');
   return `<!doctype html><html><head><meta charset="utf-8"><title>Reporte trimestral SOL · ${cicloLabel(ciclo)} · T${trimestre}</title>
   <style>${baseCSS('landscape')} td,th{font-size:10px}</style></head><body>
-  <div class="hdr"><img src="${logo()}"/><div><div class="t1">COLEGIOS MANO AMIGA · PROGRAMA SOL · REPORTE A LA DIRECCIÓN NACIONAL</div>
-  <div class="t2">Reporte trimestral SOL · Ciclo ${cicloLabel(ciclo)} · ${TRIMESTRE_LABEL[trimestre]}</div>
-  <div class="t3">Coordinación de Obras y Mantenimiento (RCMA) · ${fechaLarga(hoyISO())}</div></div></div>
+  ${bandaSOL('RED DE COLEGIOS MANO AMIGA · PROGRAMA SOL · REPORTE A LA DIRECCIÓN NACIONAL', `Reporte trimestral SOL · Ciclo ${cicloLabel(ciclo)} · ${TRIMESTRE_LABEL[trimestre]}`, `Coordinación de Obras y Mantenimiento (RCMA) · ${fechaLarga(hoyISO())}`)}
   <div style="display:flex;gap:10px;margin-bottom:10px">
    ${kpi(fmtIndice(prom), 'Índice SOL nacional', NIVEL_META[nivelSOL(prom)].hex)}
    ${kpi(String(cuenta('verde')), 'Campus en verde', NIVEL_META.verde.hex)}
@@ -753,6 +764,7 @@ export function htmlReporteTrimestral(ciclo: string, trimestre: number, filas: F
   ${notas.trim() ? `<h3>Observaciones de la Coordinación</h3><p style="white-space:pre-wrap">${esc(notas)}</p>` : ''}
   <div class="firmas" style="max-width:520px"><div style="position:relative;border-top-color:transparent"><img src="${FIRMA_RCMA_SRC}" alt="Firma" style="display:block;height:52px;margin:0 auto -10px"/><div style="border-top:1px solid ${INK};padding-top:4px">Ing. Ricardo Reyes Medina<br/>Coordinador de Obras y Mantenimiento (RCMA)</div></div></div>
   <div class="foot">Índice SOL = puntos obtenidos ÷ puntos posibles × 100 (formato SOL-F01). Verde 85–100 · Ámbar 70–84 · Rojo 0–69. Manual del Programa SOL (SOL-M01).</div>
+  ${pieSOL(`Reporte trimestral SOL · T${trimestre}`)}
   </body></html>`;
 }
 

@@ -1,9 +1,11 @@
 import ExcelJS from 'exceljs';
+import { C, altoTabla, crearPdfInstitucional, kpisPdf, seccionPdf, tablaPdf, datosPdf, cerrarPdf } from '@/lib/pdfInstitucional';
+import { bandaExcel } from '@/lib/excelInstitucional';
 
 // ─── Colores institucionales (mismos que el resto del sistema) ────────────
-const NAVY   = 'FF00295A';
-const ORANGE = 'FFED7102';
-const SKY    = 'FF4F82C2';
+const NAVY   = 'FF1F4E79';
+const ORANGE = 'FFE87722';
+const SKY    = 'FF5B87B5';
 const GREEN  = 'FF059669';
 const RED    = 'FFDC2626';
 const AMBER  = 'FFD97706';
@@ -26,62 +28,6 @@ function anchoColumna(header: string, valores: string[]): number {
   return Math.min(Math.max(masLargo + 3, 10), 45);
 }
 
-async function cargarLogoBuffer(): Promise<ArrayBuffer | null> {
-  try {
-    const res = await fetch('/logo.png');
-    if (!res.ok) return null;
-    return await res.arrayBuffer();
-  } catch { return null; }
-}
-
-async function loadJsPDF(): Promise<typeof import('jspdf').jsPDF> {
-  const w = window as Window & { jspdf?: { jsPDF: typeof import('jspdf').jsPDF } };
-  if (w.jspdf?.jsPDF) return w.jspdf.jsPDF;
-  await new Promise<void>((resolve, reject) => {
-    const s = document.createElement('script');
-    s.src = 'https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js';
-    s.onload = () => resolve();
-    s.onerror = () => reject(new Error('jsPDF load error'));
-    document.head.appendChild(s);
-  });
-  return w.jspdf!.jsPDF;
-}
-
-type Doc = InstanceType<typeof import('jspdf').jsPDF>;
-
-async function pdfHeader(doc: Doc, W: number, subtitle: string) {
-  doc.setFillColor(0, 41, 90); doc.rect(0, 0, W, 28, 'F');
-  doc.setFillColor(237, 113, 2); doc.rect(0, 28, W, 1.2, 'F');
-  doc.setFontSize(14); doc.setFont('helvetica', 'bold'); doc.setTextColor(255, 255, 255);
-  doc.text('COLEGIOS MANO AMIGA — PRESUPUESTO VS COSTO REAL', 34, 12);
-  doc.setFontSize(9.5); doc.setFont('helvetica', 'normal'); doc.setTextColor(255, 170, 110);
-  doc.text('COORDINACIÓN DE OBRAS Y MANTENIMIENTO', 34, 19);
-  doc.setFontSize(8); doc.setTextColor(190, 200, 220);
-  doc.text(subtitle, 34, 25);
-  try {
-    const logoImg = await new Promise<string>((res, rej) => {
-      const img = new Image(); img.crossOrigin = 'anonymous';
-      img.onload = () => { const c = document.createElement('canvas'); c.width = img.width; c.height = img.height; c.getContext('2d')!.drawImage(img, 0, 0); res(c.toDataURL('image/png')); };
-      img.onerror = rej; img.src = '/logo.png';
-    });
-    doc.addImage(logoImg, 'PNG', 6, 6, 26.7, 16);
-  } catch { /* sin logo */ }
-}
-
-function pdfFooter(doc: Doc) {
-  const pages = doc.getNumberOfPages();
-  for (let i = 1; i <= pages; i++) {
-    doc.setPage(i);
-    const pH = (doc as any).internal.pageSize.getHeight();
-    const pW = (doc as any).internal.pageSize.getWidth();
-    doc.setDrawColor(237, 113, 2); doc.setLineWidth(0.6); doc.line(20, pH - 12, pW - 20, pH - 12);
-    doc.setFontSize(8); doc.setFont('helvetica', 'italic'); doc.setTextColor(79, 130, 194);
-    doc.text('Colegios Mano Amiga — Juntos Transformando Vidas', 20, pH - 7);
-    doc.setTextColor(140, 140, 150);
-    doc.text('Página ' + i + ' de ' + pages, pW - 20, pH - 7, { align: 'right' });
-  }
-}
-
 // ============================================================================
 // PDF EJECUTIVO — KPIs + ranking de colegios por sobrecosto, con el alcance
 // (Global / por colegio, Todos los años / año específico) que se le pase.
@@ -90,91 +36,59 @@ export async function generarPDFPresupuesto(opts: {
   proyectos: ProyectoReporte[]; elaboradoPor: string; alcanceLabel: string;
 }) {
   const { proyectos, elaboradoPor, alcanceLabel } = opts;
-  const jsPDFctor = await loadJsPDF();
-  const doc = new jsPDFctor({ unit: 'mm', format: 'letter' }) as Doc;
-  const W = (doc as any).internal.pageSize.getWidth();
-
   const hoyStr = new Date().toLocaleDateString('es-MX', { day: 'numeric', month: 'long', year: 'numeric' });
-  await pdfHeader(doc, W, `Reporte de presupuesto · ${hoyStr}`);
-
-  let y = 40;
-  doc.setFontSize(9); doc.setFont('helvetica', 'normal'); doc.setTextColor(30, 41, 59);
-  doc.text(`Alcance: ${alcanceLabel}`, 20, y);
-  doc.text(`Elaborado por: ${elaboradoPor}`, 20, y + 5);
-  y += 14;
+  // Formato institucional (mismo diseño que Ticket MAS / Solicitud de Proyecto)
+  const ctx = await crearPdfInstitucional({
+    titulo: 'Presupuesto vs Costo Real',
+    subtitulo: `Coordinación de Obras y Mantenimiento · ${alcanceLabel} · ${hoyStr}`,
+    referencia: `PRES-${new Date().toISOString().slice(0, 10)}`,
+  });
 
   const conReal = proyectos.filter(p => p.costo_real != null && p.costo_real > 0);
   const totalPresupuesto = proyectos.reduce((s, p) => s + (p.budget ?? 0), 0);
   const totalReal = conReal.reduce((s, p) => s + (p.costo_real ?? 0), 0);
   const diferencia = totalReal - totalPresupuesto;
   const sobrecostos = conReal.filter(p => (p.costo_real ?? 0) > (p.budget ?? 0)).length;
+  kpisPdf(ctx, [
+    { etiqueta: 'Proyectos', valor: String(proyectos.length) },
+    { etiqueta: 'Presupuestado', valor: fmtMXNNum(totalPresupuesto) },
+    { etiqueta: 'Costo real', valor: fmtMXNNum(totalReal) },
+    { etiqueta: diferencia >= 0 ? 'Sobrecosto total' : 'Ahorro total', valor: `${diferencia >= 0 ? '+' : ''}${fmtMXNNum(diferencia)}`, color: diferencia > 0 ? C.rojo : C.verde },
+    { etiqueta: 'Con sobrecosto', valor: String(sobrecostos), color: sobrecostos ? C.rojo : C.verde },
+  ]);
+  datosPdf(ctx, [['Alcance', alcanceLabel], ['Elaborado por', elaboradoPor], ['Proyectos con costo real', String(conReal.length)]]);
 
-  const kpis: [string, string][] = [
-    [String(proyectos.length), 'Proyectos'],
-    [fmtMXNNum(totalPresupuesto), 'Presupuestado'],
-    [fmtMXNNum(totalReal), 'Costo real'],
-    [`${diferencia >= 0 ? '+' : ''}${fmtMXNNum(diferencia)}`, diferencia >= 0 ? 'Sobrecosto total' : 'Ahorro total'],
-    [String(sobrecostos), 'Con sobrecosto'],
-  ];
-  const kpiW = (W - 40 - 4 * 4) / 5;
-  kpis.forEach(([num, label], i) => {
-    const x = 20 + i * (kpiW + 4);
-    doc.setDrawColor(215, 220, 225); doc.setLineWidth(0.3);
-    doc.roundedRect(x, y, kpiW, 20, 2, 2, 'S');
-    doc.setFontSize(11); doc.setFont('helvetica', 'bold');
-    doc.setTextColor(i === 3 ? (diferencia >= 0 ? 220 : 5) : 0, i === 3 ? (diferencia >= 0 ? 38 : 150) : 41, i === 3 ? (diferencia >= 0 ? 38 : 105) : 90);
-    doc.text(num, x + kpiW / 2, y + 9, { align: 'center' });
-    doc.setFontSize(6.5); doc.setFont('helvetica', 'normal'); doc.setTextColor(100, 116, 139);
-    doc.text(label.toUpperCase(), x + kpiW / 2, y + 15, { align: 'center', maxWidth: kpiW - 4 });
-  });
-  y += 30;
-
-  // ── Ranking por colegio ────────────────────────────────────────────────
   const porColegio = new Map<string, { presupuesto: number; real: number; proyectos: number }>();
   proyectos.forEach(p => {
     const key = p.colegio ?? 'Sin colegio';
     const cur = porColegio.get(key) ?? { presupuesto: 0, real: 0, proyectos: 0 };
-    cur.presupuesto += p.budget ?? 0;
-    cur.real += p.costo_real ?? 0;
-    cur.proyectos++;
+    cur.presupuesto += p.budget ?? 0; cur.real += p.costo_real ?? 0; cur.proyectos++;
     porColegio.set(key, cur);
   });
   const ordenados = Array.from(porColegio.entries())
     .map(([colegio, s]) => ({ colegio, ...s, diff: s.real - s.presupuesto }))
     .sort((a, b) => b.diff - a.diff);
+  seccionPdf(ctx, 'Por colegio (de mayor a menor sobrecosto)', altoTabla(ordenados.length));
+  tablaPdf(ctx, [
+    { t: 'Colegio', w: 30 }, { t: 'Proyectos', w: 10, align: 'center' }, { t: 'Presupuesto', w: 18, align: 'right' },
+    { t: 'Costo real', w: 18, align: 'right' }, { t: 'Diferencia', w: 18, align: 'right' },
+  ], ordenados.map(c => [
+    { v: c.colegio, bold: true }, String(c.proyectos), fmtMXNNum(c.presupuesto), fmtMXNNum(c.real),
+    { v: `${c.diff >= 0 ? '+' : ''}${fmtMXNNum(c.diff)}`, bold: true, color: c.diff > 0 ? C.rojo : c.diff < 0 ? C.verde : C.muted },
+  ]));
 
-  doc.setFillColor(0, 41, 90); doc.rect(20, y, W - 40, 7, 'F');
-  doc.setFontSize(9); doc.setFont('helvetica', 'bold'); doc.setTextColor(255, 255, 255);
-  doc.text('POR COLEGIO', 23, y + 5);
-  y += 7;
-
-  const colX = { colegio: 25, proyectos: 90, presupuesto: 115, real: 150, diff: W - 25 };
-  doc.setFillColor(238, 243, 250); doc.rect(20, y, W - 40, 6, 'F');
-  doc.setFontSize(7); doc.setTextColor(0, 41, 90); doc.setFont('helvetica', 'bold');
-  doc.text('COLEGIO', colX.colegio, y + 4.2);
-  doc.text('PROY.', colX.proyectos, y + 4.2);
-  doc.text('PRESUPUESTO', colX.presupuesto, y + 4.2);
-  doc.text('COSTO REAL', colX.real, y + 4.2);
-  doc.text('DIFERENCIA', colX.diff, y + 4.2, { align: 'right' });
-  y += 6;
-
-  ordenados.forEach((c, i) => {
-    if (y > 250) { doc.addPage(); y = 20; }
-    if (i % 2 === 0) { doc.setFillColor(250, 251, 252); doc.rect(20, y, W - 40, 7, 'F'); }
-    doc.setFontSize(8); doc.setFont('helvetica', 'bold'); doc.setTextColor(30, 41, 59);
-    doc.text(c.colegio, colX.colegio, y + 5, { maxWidth: 62 });
-    doc.setFont('helvetica', 'normal');
-    doc.text(String(c.proyectos), colX.proyectos, y + 5);
-    doc.text(fmtMXNNum(c.presupuesto), colX.presupuesto, y + 5);
-    doc.text(fmtMXNNum(c.real), colX.real, y + 5);
-    const color = c.diff > 0 ? [220, 38, 38] : c.diff < 0 ? [5, 150, 105] : [100, 116, 139];
-    doc.setFont('helvetica', 'bold'); doc.setTextColor(color[0], color[1], color[2]);
-    doc.text(`${c.diff >= 0 ? '+' : ''}${fmtMXNNum(c.diff)}`, colX.diff, y + 5, { align: 'right' });
-    y += 7;
-  });
-
-  pdfFooter(doc);
-  doc.save(`Presupuesto_vs_Real_${new Date().toISOString().slice(0, 10)}.pdf`);
+  const top = [...conReal].map(p => ({ ...p, diff: (p.costo_real ?? 0) - (p.budget ?? 0) })).filter(p => p.diff > 0)
+    .sort((a, b) => b.diff - a.diff).slice(0, 15);
+  if (top.length) {
+    seccionPdf(ctx, `Proyectos con mayor sobrecosto (${top.length})`, altoTabla(top.length));
+    tablaPdf(ctx, [
+      { t: 'Proyecto', w: 36 }, { t: 'Colegio', w: 12 }, { t: 'Año', w: 7, align: 'center' }, { t: 'Presupuesto', w: 16, align: 'right' },
+      { t: 'Costo real', w: 16, align: 'right' }, { t: 'Sobrecosto', w: 16, align: 'right' },
+    ], top.map(p => [{ v: p.name ?? '—', bold: true }, p.colegio ?? '—', String(p.año), fmtMXNNum(p.budget ?? 0), fmtMXNNum(p.costo_real ?? 0),
+      { v: `+${fmtMXNNum(p.diff)}`, bold: true, color: C.rojo }]));
+  }
+  cerrarPdf(ctx);
+  ctx.doc.save(`Presupuesto_vs_Real_${new Date().toISOString().slice(0, 10)}.pdf`);
 }
 
 // ============================================================================
@@ -187,27 +101,11 @@ export async function generarExcelPresupuesto(opts: { proyectos: ProyectoReporte
   wb.creator = 'Sistema RCMA';
   wb.created = new Date();
 
-  const logoBuffer = await cargarLogoBuffer();
-  const logoId = logoBuffer ? wb.addImage({ buffer: logoBuffer as any, extension: 'png' }) : null;
   const generadoStr = new Date().toLocaleDateString('es-MX', { day: 'numeric', month: 'long', year: 'numeric' });
 
   const encabezado = (ws: ExcelJS.Worksheet, titulo: string, subtitulo: string, ultimaCol: number) => {
     const colsHeader = Math.max(ultimaCol, 10);
-    ws.getRow(1).height = 34; ws.getRow(2).height = 20; ws.getRow(3).height = 6;
-    if (logoId !== null) ws.addImage(logoId, { tl: { col: 0, row: 0 }, ext: { width: 70, height: 42 } });
-
-    ws.mergeCells(1, 4, 1, colsHeader);
-    const t1 = ws.getCell(1, 4);
-    t1.value = 'COLEGIOS MANO AMIGA — PRESUPUESTO VS COSTO REAL';
-    t1.font = { bold: true, size: 13, color: { argb: NAVY }, name: 'Calibri' }; t1.alignment = { vertical: 'middle' };
-
-    ws.mergeCells(2, 4, 2, colsHeader);
-    const t2 = ws.getCell(2, 4);
-    t2.value = titulo;
-    t2.font = { bold: true, size: 10, color: { argb: ORANGE }, name: 'Calibri' }; t2.alignment = { vertical: 'middle' };
-
-    ws.mergeCells(3, 1, 3, colsHeader);
-    for (let c = 1; c <= colsHeader; c++) ws.getCell(3, c).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: ORANGE } };
+    bandaExcel(wb, ws, colsHeader, 'Presupuesto vs Costo Real', titulo);
 
     ws.mergeCells(4, 1, 4, colsHeader);
     const sub = ws.getCell(4, 1);

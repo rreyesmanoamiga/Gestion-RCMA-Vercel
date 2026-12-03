@@ -1,3 +1,4 @@
+import { institucionalizarHoja } from '@/lib/excelInstitucional';
 import React, { useEffect, useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
@@ -292,7 +293,8 @@ export default function ContactosDirectorio({ sedes, isAdmin, abrir, onAbierto }
       });
       ws.getRow(1).height = 24;
       ws.autoFilter = { from: { row: 1, column: 1 }, to: { row: 1, column: 14 } };
-      const buf = await wb.xlsx.writeBuffer();
+      institucionalizarHoja(wb, ws, 'Directorio — Contactos', `${visibles.length} contactos · Generado el ${new Date().toLocaleDateString('es-MX', { day: 'numeric', month: 'long', year: 'numeric' })}`);
+    const buf = await wb.xlsx.writeBuffer();
       const url = URL.createObjectURL(new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
       const a = document.createElement('a'); a.href = url; a.download = `Directorio_Contactos_${new Date().toISOString().slice(0, 10)}.xlsx`;
       document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 4000);

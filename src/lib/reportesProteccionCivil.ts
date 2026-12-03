@@ -1,12 +1,13 @@
+import { bandaExcel } from '@/lib/excelInstitucional';
 import ExcelJS from 'exceljs';
 import type { Actividad } from '@/pages/CalendarioMantenimiento';
 import { calcularFechasEnMes } from '@/pages/CalendarioMantenimiento';
 import { LOGO_MANO_AMIGA } from '@/lib/formatoInstitucional';
 
 // ─── Colores institucionales (ARGB, requerido por exceljs) ─────────────────
-const NAVY    = 'FF00295A';
-const ORANGE  = 'FFED7102';
-const SKY     = 'FF4F82C2';
+const NAVY    = 'FF1F4E79';
+const ORANGE  = 'FFE87722';
+const SKY     = 'FF5B87B5';
 const GREEN   = 'FF059669';
 const RED_BG  = 'FFFEE2E2';
 const RED_TX  = 'FFDC2626';
@@ -28,14 +29,6 @@ function getISOWeek(d: Date) {
   return Math.ceil((((dt.getTime() - yearStart.getTime()) / 86400000) + 1) / 7);
 }
 
-async function cargarLogoBuffer(): Promise<ArrayBuffer | null> {
-  try {
-    const res = await fetch('/logo.png');
-    if (!res.ok) return null;
-    return await res.arrayBuffer();
-  } catch { return null; }
-}
-
 // ============================================================================
 // REPORTE INDIVIDUAL (Excel) — un libro por año, una pestaña por mes,
 // cuadrícula día por día agrupada visualmente por semana.
@@ -54,8 +47,6 @@ export async function generarReporteIndividualExcel(opts: {
   wb.creator = 'Sistema RCMA';
   wb.created = new Date();
 
-  const logoBuffer = await cargarLogoBuffer();
-  const logoId = logoBuffer ? wb.addImage({ buffer: logoBuffer as any, extension: 'png' }) : null;
 
   const hoy = new Date(); hoy.setHours(0, 0, 0, 0);
   const thinBorder = { style: 'thin' as const, color: { argb: 'FFD7DCE1' } };
@@ -66,16 +57,7 @@ export async function generarReporteIndividualExcel(opts: {
   wsL.views = [{ showGridLines: false }];
   wsL.getColumn(1).width = 4;
   wsL.getColumn(2).width = 55;
-  if (logoId !== null) wsL.addImage(logoId, { tl: { col: 0, row: 0 }, ext: { width: 70, height: 42 } });
-  wsL.getRow(1).height = 32;
-  wsL.mergeCells('C1:E1');
-  const tituloL = wsL.getCell('C1');
-  tituloL.value = 'LEYENDA DEL REPORTE';
-  tituloL.font = { bold: true, size: 13, color: { argb: NAVY }, name: 'Calibri' };
-  tituloL.alignment = { vertical: 'middle' };
-  wsL.mergeCells('A2:E2');
-  wsL.getRow(2).height = 5;
-  for (let c = 1; c <= 5; c++) wsL.getCell(2, c).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: ORANGE } };
+  bandaExcel(wb, wsL, 6, 'Leyenda del Reporte', `${colegioNombre} · ${año}`);
 
   const leyendaFilas: [string, string][] = [
     [GREEN, '✓   Realizado ese día — marcado en el sistema'],
@@ -83,7 +65,7 @@ export async function generarReporteIndividualExcel(opts: {
     [FUTURO_BG, '     Día futuro — todavía no corresponde marcarlo'],
     [GRAY_BG, '     No aplica ese día, según la frecuencia de la actividad'],
   ];
-  let rr = 4;
+  let rr = 5;
   leyendaFilas.forEach(([color, texto]) => {
     const cA = wsL.getCell(rr, 1);
     cA.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: color } };
@@ -111,26 +93,8 @@ export async function generarReporteIndividualExcel(opts: {
     for (let i = 0; i < fechas.length; i++) ws.getColumn(COL_DIAS_INICIO + i).width = 3.4;
     const ultimaCol = COL_DIAS_INICIO + fechas.length - 1;
 
-    // Encabezado institucional
-    ws.getRow(1).height = 34;
-    ws.getRow(2).height = 20;
-    ws.getRow(3).height = 6;
-    if (logoId !== null) ws.addImage(logoId, { tl: { col: 0, row: 0 }, ext: { width: 70, height: 42 } });
-
-    ws.mergeCells(1, 4, 1, ultimaCol);
-    const t1 = ws.getCell(1, 4);
-    t1.value = 'COLEGIOS MANO AMIGA  —  PROGRAMA DE MANTENIMIENTO';
-    t1.font = { bold: true, size: 13, color: { argb: NAVY }, name: 'Calibri' };
-    t1.alignment = { vertical: 'middle' };
-
-    ws.mergeCells(2, 4, 2, ultimaCol);
-    const t2 = ws.getCell(2, 4);
-    t2.value = 'REPORTE INDIVIDUAL DIARIO / SEMANAL';
-    t2.font = { bold: true, size: 10, color: { argb: ORANGE }, name: 'Calibri' };
-    t2.alignment = { vertical: 'middle' };
-
-    ws.mergeCells(3, 1, 3, ultimaCol);
-    for (let c = 1; c <= ultimaCol; c++) ws.getCell(3, c).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: ORANGE } };
+    // Encabezado institucional (mismo diseño que Ticket MAS / Solicitud de Proyecto)
+    bandaExcel(wb, ws, ultimaCol, 'Programa de Mantenimiento · Reporte Individual', `${colegioNombre} · ${MESES_ES[mes]} ${año} · Diario / semanal`);
 
     ws.mergeCells(4, 1, 4, ultimaCol);
     const sub = ws.getCell(4, 1);
