@@ -19,11 +19,11 @@ const MESES: Record<string, number> = {
 const sinAcentos = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '');
 const limpio = (s: string) => s.replace(/\s+/g, ' ').replace(/\s+([,.;:])/g, '$1').trim();
 
-/** "25-nov-2026, 9:00 h" · "26/11/2026" · "2026-11-26" → { fecha, hora, resto } */
+/** "25-nov-2026, 9:00 h" · "3 de diciembre de 2026" · "26/11/2026" · "2026-11-26" → { fecha, hora, resto } */
 export function leerFecha(texto: string, anioRef = new Date().getFullYear()): { fecha: string; hora: string } {
   const t = sinAcentos(texto.toLowerCase());
   let fecha = '';
-  let m = t.match(/(\d{1,2})[-\s/]+(ene|feb|mar|abr|may|jun|jul|ago|sep|set|oct|nov|dic)[a-z]*\.?(?:[-\s/,]+(?:de\s+)?(\d{4}))?/);
+  let m = t.match(/(\d{1,2})(?:\s+de)?[-\s/]+(ene|feb|mar|abr|may|jun|jul|ago|sep|set|oct|nov|dic)[a-z]*\.?(?:[-\s/,]+(?:de\s+)?(\d{4}))?/);
   if (m) {
     const anio = m[3] ? Number(m[3]) : anioRef;
     fecha = `${anio}-${String(MESES[m[2]]).padStart(2, '0')}-${m[1].padStart(2, '0')}`;
@@ -73,6 +73,11 @@ export function extraerAcuerdos(trozos: Trozo[], anioRef?: number): AcuerdoLeido
   if (xResp == null || xFecha == null) return [];
   const xNum = enc[0].x;
   const margen = 4;
+  // Los títulos de columna pueden venir alineados a la izquierda o CENTRADOS (Word): el contenido de una
+  // columna puede empezar antes que su título. Por eso los cortes van a la mitad entre título y título.
+  const corteResp = (xDesc + xResp) / 2;
+  const corteFecha = (xResp + xFecha) / 2;
+  const esEncabezado = (t: string) => { const n = sinAcentos(t).toLowerCase(); return n.includes('responsable') && n.includes('fecha'); };
 
   // 3) Renglones de la tabla hasta la siguiente sección
   const salida: { desc: string[]; resp: string[]; fecha: string[] }[] = [];
@@ -80,17 +85,18 @@ export function extraerAcuerdos(trozos: Trozo[], anioRef?: number): AcuerdoLeido
     const f = filas[i];
     const t = textoFila(f);
     if (/juntos transformando vidas/i.test(t)) continue;           // pie de página
+    if (esEncabezado(t)) continue;                                  // encabezado repetido al brincar de hoja
     if (/^\d+\.\s+[A-ZÁÉÍÓÚÑ]/.test(t) && f.trozos[0].x <= xNum + margen && !/^\d+\s*$/.test(f.trozos[0].str)) break; // "6. Notas adicionales"
     const primero = f.trozos[0];
-    const esNuevo = /^\d{1,2}\.?$/.test(primero.str.trim()) && primero.x < xDesc - margen;
+    const esNuevo = /^\d{1,2}\.?$/.test(primero.str.trim()) && primero.x < Math.min(xDesc, corteResp) - margen;
     if (esNuevo) salida.push({ desc: [], resp: [], fecha: [] });
     const actual = salida[salida.length - 1];
     if (!actual) continue;
     for (const tr of f.trozos) {
       if (tr === primero && esNuevo) continue;
-      if (tr.x >= xFecha - margen) actual.fecha.push(tr.str);
-      else if (tr.x >= xResp - margen) actual.resp.push(tr.str);
-      else if (tr.x >= xDesc - margen * 3) actual.desc.push(tr.str);
+      if (tr.x >= corteFecha) actual.fecha.push(tr.str);
+      else if (tr.x >= corteResp) actual.resp.push(tr.str);
+      else actual.desc.push(tr.str);
     }
   }
 
