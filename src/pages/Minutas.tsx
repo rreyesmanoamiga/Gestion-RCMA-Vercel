@@ -149,6 +149,67 @@ function SelectorPosicion({ valor, onChange, deshabilitado }: { valor: Posicion;
     </span>
   );
 }
+/** Contactos externos: solo se listan los que ya van en el correo; los demás se eligen en una lista
+ *  desplegable con buscador (agrupada por organización) para no llenar la vista con todos. */
+function SelectorExternos({ externos, valores, onChange }: {
+  externos: ContactoExterno[]; valores: Record<string, Posicion>; onChange: (id: string, v: Posicion) => void;
+}) {
+  const [abierto, setAbierto] = useState(false);
+  const [busca, setBusca] = useState('');
+  const n = externos.filter(c => valores[c.id]).length;
+  const q = busca.trim().toLowerCase();
+  const visibles = externos.filter(c => !q || [c.nombre, c.organizacion, c.puesto, c.correo].some(v => (v ?? '').toLowerCase().includes(q)));
+  const grupos = visibles.reduce<Record<string, ContactoExterno[]>>((acc, c) => {
+    const g = c.organizacion?.trim() || 'Otros'; (acc[g] ??= []).push(c); return acc;
+  }, {});
+  if (!externos.length) return null;
+  return (
+    <div>
+      <button type="button" onClick={() => setAbierto(a => !a)}
+        className="w-full flex items-center justify-between gap-2 rounded-md border border-dashed border-indigo-300 bg-white px-3 py-2 text-xs font-semibold text-indigo-700 hover:bg-indigo-50 transition">
+        <span className="flex items-center gap-1.5"><Plus className="w-3.5 h-3.5" /> Agregar contacto externo
+          <span className="font-normal text-slate-500">· {n ? `${n} seleccionado${n !== 1 ? 's' : ''}` : `${externos.length} disponibles`}</span></span>
+        <ChevronDown className={`w-3.5 h-3.5 transition-transform ${abierto ? 'rotate-180' : ''}`} />
+      </button>
+      {abierto && (
+        <div className="mt-1.5 rounded-md border border-slate-200 bg-white shadow-sm">
+          <div className="p-2 border-b border-slate-100">
+            <div className="relative">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+              <input autoFocus value={busca} onChange={e => setBusca(e.target.value)} placeholder="Buscar por nombre, organización o puesto…"
+                className="w-full pl-8 pr-2 py-1.5 text-xs rounded-md border border-slate-200 focus:outline-none focus:ring-2 focus:ring-indigo-200" />
+            </div>
+          </div>
+          <div className="max-h-56 overflow-y-auto py-1">
+            {Object.entries(grupos).map(([org, lista]) => (
+              <div key={org}>
+                <p className="px-3 pt-2 pb-1 text-[10px] font-bold uppercase tracking-wide text-slate-400">{org}</p>
+                {lista.map(c => {
+                  const marcado = !!valores[c.id];
+                  return (
+                    <label key={c.id} className="flex items-center gap-2.5 px-3 py-1.5 text-xs cursor-pointer hover:bg-slate-50">
+                      <input type="checkbox" checked={marcado} onChange={() => onChange(c.id, marcado ? null : (c.va_en ?? 'cc'))}
+                        className="w-3.5 h-3.5 accent-indigo-600" />
+                      <span className="min-w-0">
+                        <span className="font-semibold text-slate-800">{c.nombre}</span>
+                        {c.puesto && <span className="text-slate-500"> — {c.puesto}</span>}
+                      </span>
+                    </label>
+                  );
+                })}
+              </div>
+            ))}
+            {!visibles.length && <p className="px-3 py-3 text-xs text-slate-400">Sin coincidencias.</p>}
+          </div>
+          <div className="flex justify-end p-2 border-t border-slate-100">
+            <button type="button" onClick={() => setAbierto(false)} className="px-3 py-1 text-xs font-semibold rounded-md bg-slate-900 text-white hover:bg-slate-800">Listo</button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 async function pdfABase64(f: File): Promise<string> {
   const buf = new Uint8Array(await f.arrayBuffer());
   let bin = '';
@@ -967,16 +1028,16 @@ export default function Minutas({ modulo = 'obras' }: { modulo?: ModuloMinutas }
                   </div>
                   {[
                     { clave: 'gerencia', nombre: `${gerenteFMA.nombre || 'Angel Rodríguez'}`, detalle: 'Gerente', valor: notifGerenciaCN, set: setNotifGerenciaCN, externo: false, off: false },
-                    ...externosActivos.map(c => ({
+                    { clave: 'dn', nombre: directorNacional.nombre || 'Director Nacional', detalle: 'Director Nacional', valor: notifEnrique, set: setNotifEnrique, externo: false, off: !directorNacional.correo },
+                    { clave: 'car', nombre: form.colegio && carPorColegioMap[form.colegio] ? carPorColegioMap[form.colegio].nombre : 'CAR del Colegio',
+                      detalle: form.colegio && carPorColegioMap[form.colegio] ? 'CAR' : 'selecciona colegio primero', valor: notifCAR, set: setNotifCAR,
+                      externo: false, off: !form.colegio || !carPorColegioMap[form.colegio] },
+                    ...externosActivos.filter(c => notifExternos[c.id]).map(c => ({
                       clave: c.id, nombre: c.nombre,
                       detalle: [c.organizacion, c.puesto].filter(Boolean).join(' · '),
                       valor: notifExternos[c.id] ?? null,
                       set: (v: Posicion) => setNotifExternos(prev => ({ ...prev, [c.id]: v })), externo: true, off: false,
                     })),
-                    { clave: 'dn', nombre: directorNacional.nombre || 'Director Nacional', detalle: 'Director Nacional', valor: notifEnrique, set: setNotifEnrique, externo: false, off: !directorNacional.correo },
-                    { clave: 'car', nombre: form.colegio && carPorColegioMap[form.colegio] ? carPorColegioMap[form.colegio].nombre : 'CAR del Colegio',
-                      detalle: form.colegio && carPorColegioMap[form.colegio] ? 'CAR' : 'selecciona colegio primero', valor: notifCAR, set: setNotifCAR,
-                      externo: false, off: !form.colegio || !carPorColegioMap[form.colegio] },
                   ].map(d => (
                     <div key={d.clave} className={`flex items-start justify-between gap-3 text-sm ${d.off ? 'text-slate-400' : ''}`}>
                       <span className="min-w-0">
@@ -987,6 +1048,8 @@ export default function Minutas({ modulo = 'obras' }: { modulo?: ModuloMinutas }
                       <SelectorPosicion valor={d.off ? null : d.valor} onChange={d.set} deshabilitado={d.off} />
                     </div>
                   ))}
+                  <SelectorExternos externos={externosActivos} valores={notifExternos}
+                    onChange={(id, v) => setNotifExternos(prev => ({ ...prev, [id]: v }))} />
                   {externosActivos.length === 0 && (
                     <p className="text-[11px] text-slate-400">No hay contactos externos activos{isAdmin ? ' (dalos de alta en "Contactos externos")' : ''}.</p>
                   )}
