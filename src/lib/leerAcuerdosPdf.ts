@@ -83,7 +83,9 @@ export function extraerAcuerdos(trozos: Trozo[], anioRef?: number): AcuerdoLeido
   const esEncabezado = (t: string) => { const n = sinAcentos(t).toLowerCase(); return n.includes('responsable') && (n.includes('fecha') || n.includes('prioridad')); };
 
   // 3) Renglones de la tabla hasta la siguiente sección
-  const salida: { desc: string[]; resp: string[]; fecha: string[] }[] = [];
+  type Linea = { pagina: number; y: number; trozos: Trozo[] };
+  const lineas: Linea[] = [];   // renglones de texto de la tabla (sin los números de fila)
+  const numeros: Linea[] = [];  // "1", "2"… en la columna No. (pueden venir centrados en vertical)
   for (let i = iEnc + 1; i < filas.length; i++) {
     const f = filas[i];
     const t = textoFila(f);
@@ -91,15 +93,51 @@ export function extraerAcuerdos(trozos: Trozo[], anioRef?: number): AcuerdoLeido
     if (esEncabezado(t)) continue;                                  // encabezado repetido al brincar de hoja
     if (/^\d+\.\s+[A-ZÁÉÍÓÚÑ]/.test(t) && f.trozos[0].x <= xNum + margen && !/^\d+\s*$/.test(f.trozos[0].str)) break; // "6. Notas adicionales"
     const primero = f.trozos[0];
-    const esNuevo = /^\d{1,2}\.?$/.test(primero.str.trim()) && primero.x < Math.min(xDesc, corteResp) - margen;
-    if (esNuevo) salida.push({ desc: [], resp: [], fecha: [] });
-    const actual = salida[salida.length - 1];
-    if (!actual) continue;
-    for (const tr of f.trozos) {
-      if (tr === primero && esNuevo) continue;
-      if (tr.x >= corteFecha) actual.fecha.push(tr.str);
-      else if (tr.x >= corteResp) actual.resp.push(tr.str);
-      else actual.desc.push(tr.str);
+    const esNum = /^\d{1,2}\.?$/.test(primero.str.trim()) && primero.x < Math.min(xDesc, corteResp) - margen;
+    if (esNum) numeros.push({ pagina: f.pagina, y: f.y, trozos: [primero] });
+    const resto = esNum ? f.trozos.slice(1) : f.trozos;
+    if (resto.some(tr => tr.str.trim())) lineas.push({ pagina: f.pagina, y: f.y, trozos: resto });
+  }
+  if (!numeros.length) return [];
+
+  // Cada fila de la tabla es un bloque de renglones separado de los demás por un hueco mayor al
+  // interlineado. El número puede ir arriba (tablas alineadas arriba) o a media celda (Word centrado),
+  // así que el bloque se arma por espacio vertical, no por el orden en que aparece el número.
+  // Interlineado: se mide solo en la columna del acuerdo (las otras columnas pueden ir centradas y
+  // sus renglones quedan intercalados a media altura).
+  const ysDesc = lineas.filter(l => l.trozos.some(tr => tr.x < corteResp));
+  const difs = ysDesc.slice(1).map((l, k) => (l.pagina === ysDesc[k].pagina ? ysDesc[k].y - l.y : 0)).filter(d => d > 2 && d < 60);
+  const inter = difs.length ? Math.min(...difs) * 1.05 : 12;
+  const bloques: Linea[][] = [];
+  lineas.forEach((l, k) => {
+    const prev = lineas[k - 1];
+    const nuevo = !prev || prev.pagina !== l.pagina || prev.y - l.y > inter * 1.35;
+    if (nuevo) bloques.push([l]); else bloques[bloques.length - 1].push(l);
+  });
+  // Números que caen dentro de cada bloque (con tolerancia de medio renglón)
+  const numsDe = (b: Linea[]) => numeros.filter(n => n.pagina === b[0].pagina && n.y <= b[0].y + inter * 0.6 && n.y >= b[b.length - 1].y - inter * 0.6);
+  const salida: { desc: string[]; resp: string[]; fecha: string[] }[] = [];
+  const meter = (fila: { desc: string[]; resp: string[]; fecha: string[] }, l: Linea) => {
+    for (const tr of l.trozos) {
+      if (tr.x >= corteFecha) fila.fecha.push(tr.str);
+      else if (tr.x >= corteResp) fila.resp.push(tr.str);
+      else fila.desc.push(tr.str);
+    }
+  };
+  for (const b of bloques) {
+    const ns = numsDe(b);
+    if (ns.length <= 1) {
+      // Un bloque = una fila. Sin número: continuación de la fila anterior (brincó de hoja)
+      if (ns.length === 1 || !salida.length) salida.push({ desc: [], resp: [], fecha: [] });
+      b.forEach(l => meter(salida[salida.length - 1], l));
+    } else {
+      // Filas pegadas sin hueco (tabla alineada arriba): cada número abre una fila nueva
+      let k = -1;
+      for (const l of b) {
+        while (k + 1 < ns.length && ns[k + 1].y >= l.y - 1) { k++; salida.push({ desc: [], resp: [], fecha: [] }); }
+        if (k < 0) { k = 0; salida.push({ desc: [], resp: [], fecha: [] }); }
+        meter(salida[salida.length - 1], l);
+      }
     }
   }
 
@@ -113,7 +151,7 @@ export function extraerAcuerdos(trozos: Trozo[], anioRef?: number): AcuerdoLeido
       const sinFecha = /^(a definir|por definir|por confirmar|pendiente|no especificad)/i.test(sinAcentos(fechaTxt));
       const { fecha, hora } = sinFecha ? { fecha: '', hora: '' } : leerFecha(fechaTxt, anioRef);
       // Si la fecha no es una fecha ("No especificado", "A definir…"), se conserva el texto en la descripción
-      const nota = !fecha && fechaTxt && !/^no especificad/i.test(fechaTxt) ? ` (Fecha: ${fechaTxt})` : '';
+      const nota = !fecha && fechaTxt && !sinFecha ? ` (Fecha: ${fechaTxt})` : '';
       return { descripcion: desc + nota, responsable: resp, fecha_compromiso: fecha, hora_compromiso: hora };
     })
     .filter(r => r.descripcion);
@@ -125,24 +163,35 @@ export function extraerAcuerdos(trozos: Trozo[], anioRef?: number): AcuerdoLeido
 export function extraerDatosMinuta(trozos: Trozo[], anioRef?: number): { asunto: string; fecha: string; tipo: 'minuta' | 'nota_tecnica' | '' } {
   const filas = renglones(trozos).filter(f => !/juntos transformando vidas/i.test(textoFila(f)));
   const iDatos = filas.findIndex(f => /^\d+\.?\s*datos generales/i.test(sinAcentos(textoFila(f))));
-  // Valor de un renglón etiqueta/valor: lo que está a la derecha de la etiqueta, más los renglones
-  // siguientes que continúan el valor (sin etiqueta propia a la izquierda).
-  const valorDe = (re: RegExp) => {
-    if (iDatos < 0) return '';
-    for (let i = iDatos + 1; i < Math.min(filas.length, iDatos + 25); i++) {
-      const f = filas[i], et = f.trozos[0];
-      if (/^\d+\.\s+\S/.test(textoFila(f))) break;              // "2. Participantes"
-      if (!re.test(sinAcentos(et.str.trim()).toLowerCase())) continue;
-      const xVal = f.trozos[1]?.x ?? et.x + 40;
-      const partes = f.trozos.slice(1).map(t => t.str);
-      for (let j = i + 1; j < filas.length; j++) {
-        const g = filas[j];
-        if (g.pagina !== f.pagina || g.trozos[0].x < xVal - 8) break;
-        partes.push(...g.trozos.map(t => t.str));
-      }
-      return limpio(partes.join(' '));
+  // Tabla etiqueta | valor. La etiqueta puede ir centrada en vertical respecto a un valor de varios
+  // renglones, así que cada renglón de valor se asigna a la etiqueta más cercana en altura.
+  const etiquetas: { texto: string; y: number; pagina: number; valor: Trozo[] }[] = [];
+  if (iDatos >= 0) {
+    const bloque: typeof filas = [];
+    for (let i = iDatos + 1; i < filas.length; i++) {
+      if (/^\d+\.\s+\S/.test(textoFila(filas[i]))) break;          // "2. Participantes"
+      bloque.push(filas[i]);
     }
-    return '';
+    const todos = bloque.flatMap(f => f.trozos.filter(t => t.str.trim()));
+    if (todos.length) {
+      const xEt = Math.min(...todos.map(t => t.x));
+      const xVal = Math.min(...todos.filter(t => t.x > xEt + 40).map(t => t.x), Infinity);
+      const valores: Trozo[] = [];
+      for (const f of bloque) {
+        const et = f.trozos.filter(t => t.str.trim() && t.x < xVal - 8);
+        if (et.length) etiquetas.push({ texto: limpio(et.map(t => t.str).join(' ')), y: f.y, pagina: f.pagina, valor: [] });
+        valores.push(...f.trozos.filter(t => t.str.trim() && t.x >= xVal - 8));
+      }
+      for (const v of valores) {
+        let mejor: (typeof etiquetas)[number] | null = null;
+        for (const e of etiquetas) if (e.pagina === v.pagina && (!mejor || Math.abs(e.y - v.y) < Math.abs(mejor.y - v.y))) mejor = e;
+        mejor?.valor.push(v);
+      }
+    }
+  }
+  const valorDe = (re: RegExp) => {
+    const e = etiquetas.find(x => re.test(sinAcentos(x.texto).toLowerCase()));
+    return e ? limpio([...e.valor].sort((p, q) => q.y - p.y || p.x - q.x).map(t => t.str).join(' ')) : '';
   };
   let asunto = valorDe(/^(reunion|asunto|tema)$/);
   if (!asunto) {
