@@ -19,26 +19,29 @@ export function usePuedeCorregir(): boolean {
 }
 
 // ── Conversión entre la fila de la base de datos y el formulario ───────────
+// En montos, vacío y $0 son lo mismo: se guardan como "sin cantidad" (—),
+// igual que las solicitudes que nunca tuvieron monto en ese renglón.
+const sinMonto = (s: string) => s.trim() === '' || Number(s) === 0;
 const aTexto = (c: CampoCorreccion, v: unknown): string => {
   if (v === null || v === undefined) return '';
-  if (c.tipo === 'moneda') return String(Number(v));
+  if (c.tipo === 'moneda') return Number(v) === 0 ? '' : Number(v).toFixed(2);
   if (c.tipo === 'fecha') return String(v).slice(0, 10);
   return String(v);
 };
 const aValor = (c: CampoCorreccion, s: string): string | number | null => {
   const t = s.trim();
-  if (c.tipo === 'moneda') return t === '' ? null : Number(t);
+  if (c.tipo === 'moneda') return sinMonto(t) ? null : Number(t);
   return t === '' ? null : t;
 };
 const mostrar = (c: CampoCorreccion, s: string): string => {
   if (s.trim() === '') return '—';
-  if (c.tipo === 'moneda') return fmtMXN(Number(s));
+  if (c.tipo === 'moneda') return sinMonto(s) ? '—' : fmtMXN(Number(s));
   if (c.tipo === 'fecha') return new Date(s + 'T12:00:00').toLocaleDateString('es-MX');
   return s;
 };
 const igual = (c: CampoCorreccion, a: string, b: string) => {
   const x = a.trim(), y = b.trim();
-  if (c.tipo === 'moneda' && x !== '' && y !== '') return Number(x) === Number(y);
+  if (c.tipo === 'moneda') return sinMonto(x) || sinMonto(y) ? sinMonto(x) && sinMonto(y) : Number(x) === Number(y);
   return x === y;
 };
 const conComas = (s: string) => {
@@ -182,12 +185,37 @@ export function CorregirModal<T extends { id: string }>({ config, registro, refe
                           {[...(c.opciones ?? []), ...(v[c.key] && !(c.opciones ?? []).includes(v[c.key]) ? [v[c.key]] : [])].map(o => <option key={o} value={o}>{o}</option>)}
                         </select>
                       ) : c.tipo === 'moneda' ? (
-                        <input className={cls + ' text-right font-mono'} inputMode="decimal" placeholder="$0.00" value={conComas(v[c.key] ?? '')}
-                          onChange={e => {
-                            const limpio = e.target.value.replace(/[^0-9.]/g, '');
-                            const [i, ...d] = limpio.split('.');
-                            set(c.key, d.length ? `${i}.${d.join('').slice(0, 2)}` : i);
-                          }} />
+                        <div className="relative">
+                          <input className={cls + ' text-right font-mono' + (v[c.key] ? ' pr-8' : '')} inputMode="decimal" placeholder="Sin cantidad"
+                            value={conComas(v[c.key] ?? '')}
+                            onFocus={e => { const el = e.currentTarget; const previo = el.value; requestAnimationFrame(() => { if (el.value === previo) el.select(); }); }}
+                            onBlur={() => setV(p => (sinMonto(p[c.key] ?? '') ? p : { ...p, [c.key]: Number(p[c.key]).toFixed(2) }))}
+                            onKeyDown={e => {
+                              // Borrar sobre "$" o una coma borra el número de junto, en lugar de no hacer nada
+                              const el = e.currentTarget, a = el.selectionStart ?? 0;
+                              if (a !== el.selectionEnd) return;
+                              if (e.key === 'Backspace') { let k = a; while (k > 0 && /[$,]/.test(el.value[k - 1])) k--; if (k !== a) el.setSelectionRange(k, k); }
+                              if (e.key === 'Delete') { let k = a; while (k < el.value.length && /[$,]/.test(el.value[k])) k++; if (k !== a) el.setSelectionRange(k, k); }
+                            }}
+                            onChange={e => {
+                              const el = e.target;
+                              const limpio = el.value.replace(/[^0-9.]/g, '');
+                              const [i, ...d] = limpio.split('.');
+                              // Mantener el cursor en el mismo dígito aunque cambien el "$" y las comas
+                              const antes = el.value.slice(0, el.selectionStart ?? el.value.length).replace(/[^0-9.]/g, '').length;
+                              set(c.key, d.length ? `${i}.${d.join('').slice(0, 2)}` : i);
+                              requestAnimationFrame(() => {
+                                let n = 0, pos = 0;
+                                while (pos < el.value.length && n < antes) { if (/[0-9.]/.test(el.value[pos])) n++; pos++; }
+                                if (document.activeElement === el) el.setSelectionRange(pos, pos);
+                              });
+                            }} />
+                          {v[c.key] && (
+                            <button type="button" tabIndex={-1} title="Quitar monto (queda sin cantidad)" onMouseDown={e => e.preventDefault()}
+                              onClick={() => set(c.key, '')}
+                              className="absolute right-2 top-1/2 -translate-y-1/2 p-0.5 rounded text-slate-400 hover:text-red-600 hover:bg-red-50"><X className="w-3.5 h-3.5" /></button>
+                          )}
+                        </div>
                       ) : (
                         <input type={c.tipo === 'fecha' ? 'date' : 'text'} className={cls} value={v[c.key] ?? ''} onChange={e => set(c.key, e.target.value)} />
                       )}
