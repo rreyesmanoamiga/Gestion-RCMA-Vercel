@@ -43,28 +43,14 @@ export default defineConfig({
         maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
         // Cachear todos los assets del build
         globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2}'],
-        // Estrategia: intentar red primero, si falla usar caché
+        // Los datos (Supabase) SIEMPRE se leen del servidor: nunca se muestra
+        // una copia guardada, que con internet lento enseñaba datos viejos
+        // (p. ej. actividades marcadas que volvían a salir pendientes) y no
+        // distinguía entre usuarios. Solo la parte visual queda en caché.
         runtimeCaching: [
           {
-            // Lo que el colegio marca como realizado SIEMPRE se lee de la red.
-            // Con NetworkFirst, si la conexión tardaba más de 5 s se mostraba la
-            // copia guardada (de antes de marcar) y la actividad volvía a salir
-            // pendiente al recargar la página.
-            urlPattern: /^https:\/\/wwghvummkxekrenfgzsd\.supabase\.co\/rest\/v1\/maintenance_completions.*/i,
-            handler: 'NetworkOnly',
-          },
-          {
-            // Cachear llamadas a Supabase
             urlPattern: /^https:\/\/wwghvummkxekrenfgzsd\.supabase\.co\/rest\/v1\/.*/i,
-            handler: 'NetworkFirst',
-            options: {
-              cacheName: 'supabase-api-cache',
-              expiration: {
-                maxEntries: 200,
-                maxAgeSeconds: 60 * 60 * 24 * 7, // 7 días
-              },
-              networkTimeoutSeconds: 5,
-            },
+            handler: 'NetworkOnly',
           },
           {
             // Cachear assets estáticos
