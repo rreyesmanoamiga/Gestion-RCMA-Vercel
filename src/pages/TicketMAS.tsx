@@ -347,6 +347,7 @@ function TicketMASPrincipal({ esAutorizadorFMA }: { esAutorizadorFMA: boolean })
 
   // Vista: 'form' | 'lista' | 'detalle'
   const [vista, setVista] = useState<'form'|'lista'|'detalle'>('form');
+  const [autorizando, setAutorizando] = useState(false);
   const [enviado, setEnviado]     = useState(false);
   const [loading, setLoading]     = useState(false);
   const [showConfirmSend, setShowConfirmSend] = useState(false);
@@ -834,9 +835,11 @@ function TicketMASPrincipal({ esAutorizadorFMA }: { esAutorizadorFMA: boolean })
 
   const handleAutorizar = async () => {
     if (!puedeAutorizar) { toast.error('No tienes permiso para autorizar Ticket MAS.'); return; }
-    if (!viewing || !adminFieldsComplete) return;
+    if (!viewing || !adminFieldsComplete || autorizando) return;
     const confirm = window.confirm(`¿Autorizar el ticket ${viewing.folio}?`);
     if (!confirm) return;
+    setAutorizando(true);
+    let avisoProceso: string | number | undefined;
     try {
       const now = new Date().toISOString();
       const { data: updatedRow, error } = await supabase.from('tickets_mas')
@@ -862,6 +865,18 @@ function TicketMASPrincipal({ esAutorizadorFMA }: { esAutorizadorFMA: boolean })
         registro_ref: updatedRow.folio,
         detalle:      { colegio: updatedRow.colegio, monto: updatedRow.cot1_importe, proveedor: updatedRow.cot1_proveedor },
       });
+
+      // ── Confirmación inmediata: el ticket YA está autorizado ─────────────────
+      // Lo que sigue (correos, Tickets Registrados, proyecto y expediente en
+      // OneDrive) tarda alrededor de un minuto; antes no se veía nada hasta el
+      // final y parecía que no había pasado nada.
+      toast.success(`Ticket ${viewing.folio} autorizado`);
+      setViewing(null);
+      setVista('lista');
+      setAutorizando(false);
+      qc.invalidateQueries({ queryKey: ['tickets_mas'] });
+      avisoProceso = toast.loading(`${viewing.folio}: registrando proyecto, enviando correos y creando el expediente en OneDrive…`);
+      let avisoExpediente = '';
 
       // Correo del CAR — en vivo desde Directorio, del colegio específico del ticket
       const colegioTk = colegiosTicket.find(c => c.nombre === viewing.colegio);
@@ -1020,17 +1035,21 @@ function TicketMASPrincipal({ esAutorizadorFMA }: { esAutorizadorFMA: boolean })
         console.error('Error creando expediente en OneDrive:', expErr);
         // No bloqueamos la autorización si falla el expediente
         const detalle = expErr instanceof Error ? expErr.message : '';
-        toast.warning('Ticket autorizado, pero no se pudo crear el expediente en OneDrive.' + (detalle ? ` (${detalle})` : ''));
+        avisoExpediente = 'no se pudo crear el expediente en OneDrive' + (detalle ? ` (${detalle})` : '');
       }
 
-      // Refetch inmediato desde el servidor
+      // Refetch desde el servidor
       await qc.refetchQueries({ queryKey: ['tickets_mas'] });
       await qc.refetchQueries({ queryKey: ['tickets'] });
-      setViewing(null);
-      setVista('lista');
-      toast.success(`Ticket ${viewing.folio} autorizado y registrado automáticamente`);
+      if (avisoExpediente) toast.warning(`${viewing.folio} autorizado, pero ${avisoExpediente}.`, { id: avisoProceso, duration: 10000 });
+      else toast.success(`${viewing.folio}: registrado en Tickets, proyecto creado y expediente listo en OneDrive`, { id: avisoProceso });
     } catch (e: any) {
-      toast.error(e.message ?? 'Error al autorizar');
+      const msg = e?.message ?? 'Error al autorizar';
+      if (avisoProceso !== undefined) toast.error(`${viewing.folio} autorizado, pero: ${msg}`, { id: avisoProceso, duration: 10000 });
+      else toast.error(msg);
+      qc.invalidateQueries({ queryKey: ['tickets_mas'] });
+    } finally {
+      setAutorizando(false);
     }
   };
 
@@ -2000,12 +2019,12 @@ function TicketMASPrincipal({ esAutorizadorFMA }: { esAutorizadorFMA: boolean })
             <div className="px-4 pb-4">
               <button
                 onClick={handleAutorizar}
-                disabled={!adminFieldsComplete || !puedeAutorizar}
+                disabled={!adminFieldsComplete || !puedeAutorizar || autorizando}
                 title={!puedeAutorizar ? 'No tienes permiso para autorizar' : undefined}
                 className="w-full flex items-center justify-center gap-2 py-3 bg-emerald-600 text-white font-bold text-sm rounded-xl hover:bg-emerald-700 disabled:opacity-40 disabled:cursor-not-allowed transition"
               >
-                <CheckCircle className="w-5 h-5" />
-                Autorizar Ticket
+                {autorizando ? <Loader2 className="w-5 h-5 animate-spin" /> : <CheckCircle className="w-5 h-5" />}
+                {autorizando ? 'Autorizando…' : 'Autorizar Ticket'}
               </button>
               {!adminFieldsComplete && (
                 <p className="text-xs text-center text-slate-400 mt-2">
