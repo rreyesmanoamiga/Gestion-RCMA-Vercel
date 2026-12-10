@@ -46,6 +46,14 @@ export default defineConfig({
         // Estrategia: intentar red primero, si falla usar caché
         runtimeCaching: [
           {
+            // Lo que el colegio marca como realizado SIEMPRE se lee de la red.
+            // Con NetworkFirst, si la conexión tardaba más de 5 s se mostraba la
+            // copia guardada (de antes de marcar) y la actividad volvía a salir
+            // pendiente al recargar la página.
+            urlPattern: /^https:\/\/wwghvummkxekrenfgzsd\.supabase\.co\/rest\/v1\/maintenance_completions.*/i,
+            handler: 'NetworkOnly',
+          },
+          {
             // Cachear llamadas a Supabase
             urlPattern: /^https:\/\/wwghvummkxekrenfgzsd\.supabase\.co\/rest\/v1\/.*/i,
             handler: 'NetworkFirst',
