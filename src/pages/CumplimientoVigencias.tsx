@@ -13,6 +13,7 @@ import { supabase } from '@/lib/supabaseClient';
 import PageHeader from '@/components/shared/PageHeader';
 import AccesoRestringido from '@/components/shared/AccesoRestringido';
 import { usePermissions } from '@/hooks/usePermissions';
+import { useColegioPropio } from '@/hooks/useScope';
 import { COLEGIOS } from '@/lib/colegios';
 import { formatFecha } from '@/lib/complianceShared';
 import { leerDescargaMasiva, clave, type LecturaDescarga, type FilaCompliance } from '@/lib/vigenciasCompliance';
@@ -41,8 +42,11 @@ export default function CumplimientoVigencias() {
   const { isAdmin, can, permsRecord } = usePermissions();
   const qc = useQueryClient();
   const miColegio = String((permsRecord as any)?.colegio ?? '');
-  const verTodo = isAdmin || can('ver_cumplimiento');
-  const soloColegio = !verTodo && can('subir_cumplimiento') && miColegio.startsWith('MA ') ? miColegio : null;
+  // Personal de un colegio: SIEMPRE solo su colegio, aunque tenga "Ver Cumplimiento"
+  const colegioPropio = useColegioPropio();
+  const verTodo = (isAdmin || can('ver_cumplimiento')) && !colegioPropio;
+  const soloColegio = !verTodo && (can('ver_cumplimiento') || can('subir_cumplimiento'))
+    ? (colegioPropio ?? (miColegio.startsWith('MA ') ? miColegio : null)) : null;
   const puede = verTodo || !!soloColegio;
 
   const [materia, setMateria] = useState('');

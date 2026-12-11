@@ -32,6 +32,7 @@ import { cn } from '@/lib/utils';
 import { useIsMobile } from '@/hooks/use-mobile';
 import { supabase } from '@/lib/supabaseClient';
 import { usePermissions } from '@/hooks/usePermissions';
+import { useColegioPropio } from '@/hooks/useScope';
 
 function NexusLink({ navLinkClass, handleNavClick, userEmail, isAdmin }) {
   const { data: badge = 0 } = useQuery({
@@ -110,6 +111,9 @@ export default function Sidebar({ isOpen, onToggle }) {
   // Antes esto estaba fijo al correo de Ricardo; ahora cualquiera con el
   // permiso "Ver Cumplimiento y Protección Civil" (o admin) puede entrar.
   const puedeVerCumplimiento = isAdmin || can('ver_cumplimiento');
+  // Personal de un colegio con "Ver Cumplimiento": solo ve las Vigencias de SU
+  // colegio (y Trámites/Minutas CN si tiene esos permisos), no la coordinación.
+  const colegioPropio = useColegioPropio();
   const puedeVerCostos = isAdmin; // exclusivo del administrador, no otorgable desde Accesos
   const navigate = useNavigate();
   const modoCompliance = puedeVerCumplimiento && location.pathname.startsWith('/cumplimiento');
@@ -129,7 +133,7 @@ export default function Sidebar({ isOpen, onToggle }) {
   // de módulos a los que el usuario tiene acceso.
   const MODULOS = [
     { key: 'obras',        label: 'Obras y Mantenimiento', corto: 'Obras',        icon: Wrench,      to: '/',             visible: true },
-    { key: 'cumplimiento', label: 'Cumplimiento Normativo', corto: 'Cumplimiento', icon: ShieldCheck, to: '/cumplimiento', visible: puedeVerCumplimiento },
+    { key: 'cumplimiento', label: 'Cumplimiento Normativo', corto: 'Cumplimiento', icon: ShieldCheck, to: colegioPropio ? '/cumplimiento/vigencias' : '/cumplimiento', visible: puedeVerCumplimiento },
     { key: 'sol',          label: 'Programa SOL',           corto: 'SOL',          icon: Star,        to: puedeTableroSOL ? '/sol' : '/sol/recorrido', visible: puedeVerSOL },
   ].filter(m => m.visible);
   const moduloActual = MODULOS.find(m => m.key === (modoCompliance ? 'cumplimiento' : modoSOL ? 'sol' : 'obras')) ?? MODULOS[0];
@@ -426,6 +430,30 @@ export default function Sidebar({ isOpen, onToggle }) {
                   </SidebarAccordionGroup>
                 </>
               )}
+            </React.Fragment>
+          ) : modoCompliance && colegioPropio ? (
+            <React.Fragment key="cumplimiento-colegio">
+              <Link to="/cumplimiento/vigencias" onClick={handleNavClick} className={navLinkClass('/cumplimiento/vigencias')}>
+                <ShieldCheck className="w-[18px] h-[18px]" />
+                Vigencias de Cumplimiento
+              </Link>
+              {can('ver_minutas_cn') && (
+                <Link to="/cumplimiento/minutas" onClick={handleNavClick} className={navLinkClass('/cumplimiento/minutas')}>
+                  <FileSignature className="w-[18px] h-[18px]" />
+                  Minutas de Cumplimiento
+                </Link>
+              )}
+
+              <div className="pt-2" />
+
+              <SidebarAccordionGroup
+                label="Gestión de Trámites CN"
+                icon={ClipboardEdit}
+                hidden={cTramitesCN.length === 0}
+                {...acc('g6', cTramitesCN.some(i => isActive(i.to)))}
+              >
+                {cTramitesCN.map(renderLink)}
+              </SidebarAccordionGroup>
             </React.Fragment>
           ) : modoCompliance ? (
             <React.Fragment key={`cumplimiento-${enDashboard}`}>

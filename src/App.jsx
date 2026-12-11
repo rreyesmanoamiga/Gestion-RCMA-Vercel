@@ -54,6 +54,7 @@ import JornadaPresupuestal from '@/pages/JornadaPresupuestal';
 import CumplimientoReportesEjecutivos from '@/pages/CumplimientoReportesEjecutivos';
 import CumplimientoAlertas from '@/pages/CumplimientoAlertas';
 import CumplimientoSeguimiento from '@/pages/CumplimientoSeguimiento';
+import SoloCoordinacionCN from '@/components/shared/SoloCoordinacionCN';
 import MinutasCN from '@/pages/MinutasCN';
 import SolicitudCN from '@/pages/SolicitudCN';
 import SolicitudesCNRecibidas from '@/pages/SolicitudesCNRecibidas';
@@ -539,18 +540,18 @@ function AuthenticatedApp() {
           <Route path="/usuarios"           element={<ConPermiso soloAdmin><UserManagement /></ConPermiso>} />
           <Route path="/accesos"            element={<Accesos />} />
           <Route path="/auditoria"          element={<Auditoria />} />
-          <Route path="/cumplimiento"              element={<CumplimientoDashboard />} />
+          <Route path="/cumplimiento"              element={<SoloCoordinacionCN><CumplimientoDashboard /></SoloCoordinacionCN>} />
           <Route path="/cumplimiento/vigencias"     element={<CumplimientoVigencias />} />
           {/* Documentos, Panel General y Mis Documentos se reemplazaron por Vigencias (descarga masiva del compliance) */}
           <Route path="/cumplimiento/panel-general" element={<Navigate to="/cumplimiento/vigencias" replace />} />
           <Route path="/cumplimiento/documentos"    element={<Navigate to="/cumplimiento/vigencias" replace />} />
-          <Route path="/cumplimiento/catalogo"      element={<CumplimientoCatalogo />} />
+          <Route path="/cumplimiento/catalogo"      element={<SoloCoordinacionCN><CumplimientoCatalogo /></SoloCoordinacionCN>} />
           <Route path="/cumplimiento/mis-documentos" element={<Navigate to="/cumplimiento/vigencias" replace />} />
           <Route path="/cumplimiento/costos"        element={<CostosLista />} />
           <Route path="/cumplimiento/jornada-presupuestal" element={<JornadaPresupuestal />} />
-          <Route path="/cumplimiento/reportes-ejecutivos" element={<CumplimientoReportesEjecutivos />} />
-          <Route path="/cumplimiento/alertas"       element={<CumplimientoAlertas />} />
-          <Route path="/cumplimiento/seguimiento"   element={<CumplimientoSeguimiento />} />
+          <Route path="/cumplimiento/reportes-ejecutivos" element={<SoloCoordinacionCN><CumplimientoReportesEjecutivos /></SoloCoordinacionCN>} />
+          <Route path="/cumplimiento/alertas"       element={<SoloCoordinacionCN><CumplimientoAlertas /></SoloCoordinacionCN>} />
+          <Route path="/cumplimiento/seguimiento"   element={<SoloCoordinacionCN><CumplimientoSeguimiento /></SoloCoordinacionCN>} />
           <Route path="/cumplimiento/minutas"       element={<MinutasCN />} />
           <Route path="/cumplimiento/solicitud-cn"    element={<SolicitudCN />} />
           <Route path="/cumplimiento/solicitudes-cn"  element={<SolicitudesCNRecibidas />} />

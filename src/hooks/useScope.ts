@@ -27,6 +27,17 @@ const OFICINAS_FMA = ['OF. MTY', 'OF. CDMX'];
 export const esColegioDeOficina = (c?: string | null) =>
   !!c && (c === 'GENERAL' || OFICINAS_FMA.includes(c));
 
+/**
+ * Colegio propio del usuario cuando es personal de un colegio real (no admin,
+ * no general, no ECO ni oficina). En Cumplimiento Normativo ese usuario solo ve
+ * su colegio, aunque tenga el permiso "Ver Cumplimiento", igual que en Obras.
+ */
+export function useColegioPropio(): string | null {
+  const { isAdmin } = usePermissions();
+  const { colegioEspecifico } = useScope();
+  return !isAdmin && colegioEspecifico && colegioEspecifico.startsWith('MA ') ? colegioEspecifico : null;
+}
+
 export function useScope() {
   const { isAdmin, permsRecord } = usePermissions();
 
