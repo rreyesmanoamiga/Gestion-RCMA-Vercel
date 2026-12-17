@@ -7,6 +7,7 @@ const NAVY   = 'FF1F4E79';
 const ORANGE = 'FFE87722';
 const SKY    = 'FF4F82C2';
 const WHITE  = 'FFFFFFFF';
+const NIVELES_ORDEN = ['Preescolar', 'Primaria', 'Secundaria', 'Preparatoria'];
 
 // ============================================================================
 // EXCEL — Matriz completa de Directorio, un colegio por fila, agrupado por
@@ -30,6 +31,7 @@ export async function generarExcelDirectorio(colegios: DirectorioColegio[]) {
         { label: 'Nombre',            key: 'nombre',         width: 26 },
         { label: 'Nombre Oficial',    key: 'nombre_oficial', width: 34 },
         { label: 'Territorio',        key: 'territorio',     width: 12 },
+        { label: 'Secciones',         key: 'niveles',        width: 38 },
         { label: 'RFC',               key: 'rfc',            width: 16 },
         { label: 'Teléfonos',         key: 'telefonos',      width: 16 },
         { label: 'Dirección Física',  key: 'dir_fisica',     width: 34 },
@@ -159,7 +161,11 @@ export async function generarExcelDirectorio(colegios: DirectorioColegio[]) {
     camposFlat.forEach((f, ci) => {
       const cell = ws.getCell(fr, ci + 1);
       const raw = c[f.key];
-      cell.value = (raw === null || raw === undefined || raw === '') ? '—' : (raw as string);
+      // Secciones (niveles educativos): en el orden escolar, separadas por coma
+      const valor = Array.isArray(raw)
+        ? NIVELES_ORDEN.filter(n => raw.includes(n)).concat(raw.filter(n => !NIVELES_ORDEN.includes(n))).join(', ')
+        : raw;
+      cell.value = (valor === null || valor === undefined || valor === '') ? '—' : (valor as string);
       cell.font = { size: 9.5, name: 'Calibri', color: { argb: 'FF1E293B' } };
       cell.alignment = { horizontal: 'left', vertical: 'middle', indent: 1, wrapText: false };
       cell.border = borderAll;
