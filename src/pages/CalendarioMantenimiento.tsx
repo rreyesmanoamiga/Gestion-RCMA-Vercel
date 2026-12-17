@@ -1,6 +1,6 @@
 import React, { useState, useMemo } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { ChevronLeft, ChevronRight, Calendar, CheckCircle2, Clock, AlertTriangle, Wrench, X, Plus, Trash2, Bell, Mail, UserPlus, Pencil, Lock, Search, ChevronDown, ChevronUp, BellOff, Filter, FileSpreadsheet, Loader2, FileText, Camera, CalendarCheck, ListChecks } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Calendar, CheckCircle2, Clock, AlertTriangle, Wrench, X, Plus, Trash2, Bell, Mail, UserPlus, Pencil, Lock, Search, ChevronDown, ChevronUp, BellOff, Filter, FileSpreadsheet, Loader2, FileText, Camera, CalendarCheck, ListChecks, Upload } from 'lucide-react';
 import { supabase } from '@/lib/supabaseClient';
 import { COLEGIOS as TODOS_COLEGIOS } from '@/lib/colegios';
 // El Calendario de Mantenimiento solo lleva colegios (sin clínicas, oficinas ni General)
@@ -12,7 +12,7 @@ import { toast } from 'sonner';
 import { logAudit } from '@/lib/audit';
 import {
   generarReporteIndividualExcel, generarReporteGeneralPDF, generarReporteIndividualPDFFirma, type CumplimientoColegioPC,
-  descargarBlob, folioAnualPC, folioMensualPC, folioGeneralPC, carpetaAnualPC, carpetaMensualPC, carpetaGeneralPC, MESES_PC,
+  descargarBlob, folioAnualPC, folioMensualPC, folioGeneralPC, carpetaMensualPC, MESES_PC,
 } from '@/lib/reportesProteccionCivil';
 import { useDirectorio, getDirector, getAdministrador, findColegio } from '@/lib/directorio';
 import { useSharePointUpload, subirArchivoOneDrive } from '@/hooks/useSharePointUpload';
@@ -881,6 +881,32 @@ export default function CalendarioMantenimiento() {
   const listosPC = (controlPC as any[]).filter(r => r.completo_en);
   const atrasadosPC = (controlPC as any[]).filter(r => !r.completo_en && hoyISO_PC > limitePC(r.periodo));
   const mesTxtPC = (periodo: string) => { const [a, m] = periodo.split('-').map(Number); return `${MESES_PC[m - 1]} ${a}`; };
+  // Sube el PDF ya firmado: reemplaza en OneDrive al que generó el sistema (mismo
+  // nombre) y marca el mes como enviado a Protección Civil, en un solo paso.
+  const [subiendoFirmadoPC, setSubiendoFirmadoPC] = useState<string | null>(null);
+  const subirFirmadoPC = async (r: any, archivo: File) => {
+    if (!/\.pdf$/i.test(archivo.name) && archivo.type !== 'application/pdf') { toast.error('El archivo debe ser PDF'); return; }
+    const [a, m] = r.periodo.split('-').map(Number);
+    const folio = folioMensualPC(r.colegio, a, m - 1);
+    setSubiendoFirmadoPC(`${r.colegio}|${r.periodo}`);
+    try {
+      const url = await subirArchivoOneDrive(archivo, carpetaMensualPC(nombreColegioPC(r.colegio), a, m - 1), `${folio}_Reporte_Mensual.pdf`);
+      const { error } = await supabase.from('pc_reportes_control')
+        .update({ enviado_en: new Date().toISOString(), enviado_por: user?.email ?? null })
+        .eq('colegio', r.colegio).eq('periodo', r.periodo);
+      if (error) throw error;
+      logAudit({ accion: 'editar', modulo: 'calendario', registro_ref: `Reporte PC Mensual firmado y enviado — ${folio}` });
+      toast.success(`${folio} firmado guardado en OneDrive y marcado como enviado`, {
+        duration: 8000, action: url ? { label: 'Abrir', onClick: () => window.open(url, '_blank', 'noopener') } : undefined,
+      });
+      refetchControlPC();
+    } catch (e: any) {
+      toast.error('No se pudo subir el PDF firmado: ' + (e?.message ?? 'error desconocido'));
+    } finally {
+      setSubiendoFirmadoPC(null);
+    }
+  };
+
   const marcarEnviadoPC = async (r: any) => {
     const { error } = await supabase.from('pc_reportes_control')
       .update({ enviado_en: new Date().toISOString(), enviado_por: user?.email ?? null })
@@ -920,7 +946,7 @@ export default function CalendarioMantenimiento() {
         completionsSet,
       });
       const folio = folioAnualPC(pcColegio, pcAño);
-      await guardarReportePC(archivo, `${folio}_Reporte_Anual.xlsx`, carpetaAnualPC(nombreColegioPC(pcColegio), pcAño));
+      descargarBlob(archivo, `${folio}_Reporte_Anual.xlsx`); // consulta: solo descarga, no se archiva en OneDrive
       logAudit({ accion: 'editar', modulo: 'calendario', registro_ref: `Reporte PC Anual ${folio} — ${pcColegio} ${pcAño}` });
     } catch (e: any) {
       toast.error('Error al generar el reporte: ' + (e.message ?? 'desconocido'));
@@ -1046,7 +1072,7 @@ export default function CalendarioMantenimiento() {
         elaboradoPor: 'Ing. Ricardo Joanathan Reyes Medina — Coordinador de Obras y Mantenimiento',
       });
       const folio = folioGeneralPC(pcAño);
-      await guardarReportePC(archivo, `${folio}_Reporte_General.pdf`, carpetaGeneralPC(pcAño));
+      descargarBlob(archivo, `${folio}_Reporte_General.pdf`); // consulta: solo descarga, no se archiva en OneDrive
       logAudit({ accion: 'editar', modulo: 'calendario', registro_ref: `Reporte PC General ${folio}` });
     } catch (e: any) {
       toast.error('Error al generar el reporte: ' + (e.message ?? 'desconocido'));
@@ -1458,14 +1484,19 @@ export default function CalendarioMantenimiento() {
             </div>
             <div className="p-5 space-y-5">
               <p className="text-xs text-slate-500">
-                Genera el programa de mantenimiento con la evidencia de cumplimiento real registrada en el sistema. Cada reporte se guarda en tu OneDrive, en <b>Sistema RCMA Doc › Protección Civil</b>.
+                Genera el programa de mantenimiento con la evidencia de cumplimiento real registrada en el sistema. En tu OneDrive (<b>Sistema RCMA Doc › Protección Civil</b>) solo se archiva el <b>Reporte Mensual con Firma</b>: un PDF por colegio y mes, el firmado.
               </p>
+
+              <div className="pt-1">
+                <p className="text-[11px] font-black uppercase tracking-wider text-slate-700">Oficiales — se archivan en OneDrive</p>
+                <p className="text-xs text-slate-500">Reporte Mensual con Firma: se genera con el mes al 100 %, se firma y se sube firmado.</p>
+              </div>
 
               {isAdmin && (listosPC.length > 0 || atrasadosPC.length > 0) && (
                 <div className="border border-emerald-200 bg-emerald-50/40 rounded-lg p-4">
                   <p className="text-sm font-bold text-slate-900 mb-1">Reportes Mensuales con Firma por enviar</p>
                   <p className="text-xs text-slate-500 mb-3">
-                    Meses que el colegio ya completó al 100 %. Genera el PDF, fírmalo, envíalo a Protección Civil y márcalo como enviado. Atrasados: pasado el día {DIA_LIMITE_PC} del mes siguiente siguen incompletos.
+                    Meses que el colegio ya completó al 100 %. Genera el PDF, fírmalo y con <b>Subir firmado</b> queda archivado el firmado (reemplaza al generado) y el mes marcado como enviado. Atrasados: pasado el día {DIA_LIMITE_PC} del mes siguiente siguen incompletos.
                   </p>
                   {(() => {
                     const renglon = (r: any, listo: boolean) => {
@@ -1491,10 +1522,12 @@ export default function CalendarioMantenimiento() {
                             title="Generar PDF con firma" className="px-2.5 py-1.5 bg-blue-600 text-white rounded-md text-xs font-bold hover:bg-blue-700 disabled:opacity-50 flex items-center gap-1">
                             {pcGenerandoClave === clave ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <FileText className="w-3.5 h-3.5" />}PDF
                           </button>
-                          <button onClick={() => marcarEnviadoPC(r)} title="Marcar como enviado a Protección Civil"
-                            className="px-2.5 py-1.5 border border-emerald-300 bg-white text-emerald-700 rounded-md text-xs font-bold hover:bg-emerald-50 flex items-center gap-1">
-                            <CheckCircle2 className="w-3.5 h-3.5" />Enviado
-                          </button>
+                          <label title="Subir el PDF ya firmado: reemplaza al generado en OneDrive y marca el mes como enviado"
+                            className={`px-2.5 py-1.5 border border-emerald-300 bg-white text-emerald-700 rounded-md text-xs font-bold hover:bg-emerald-50 flex items-center gap-1 ${subiendoFirmadoPC ? 'pointer-events-none opacity-50' : 'cursor-pointer'}`}>
+                            {subiendoFirmadoPC === `${r.colegio}|${r.periodo}` ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />}Subir firmado
+                            <input type="file" accept="application/pdf,.pdf" className="hidden"
+                              onChange={e => { const f = e.target.files?.[0]; e.target.value = ''; if (f) subirFirmadoPC(r, f); }} />
+                          </label>
                           </>)}
                         </div>
                       );
@@ -1525,7 +1558,7 @@ export default function CalendarioMantenimiento() {
                     className="w-full px-3 py-2 border border-slate-200 rounded-md text-sm focus:ring-2 focus:ring-orange-500 focus:outline-none" />
                 </div>
                 <div>
-                  <label className="block text-xs font-bold text-slate-500 uppercase mb-1">Colegio (para el individual)</label>
+                  <label className="block text-xs font-bold text-slate-500 uppercase mb-1">Colegio</label>
                   <select value={pcColegio} onChange={e => setPcColegio(e.target.value)}
                     className="w-full px-3 py-2 border border-slate-200 rounded-md text-sm focus:ring-2 focus:ring-orange-500 focus:outline-none">
                     <option value="">Selecciona...</option>
@@ -1534,19 +1567,9 @@ export default function CalendarioMantenimiento() {
                 </div>
               </div>
 
-              <div className="border border-slate-200 rounded-lg p-4">
-                <p className="text-sm font-bold text-slate-900 mb-1">Reporte Anual — Excel</p>
-                <p className="text-xs text-slate-500 mb-3">Cuadrícula día por día, agrupada por semana, de un colegio específico. Una pestaña por mes. Se guarda en <span className="font-semibold">Colegio › Año</span>.</p>
-                <button onClick={handleGenerarReporteIndividual} disabled={pcGenerando !== null}
-                  className="w-full px-4 py-2 bg-orange-600 text-white rounded-md text-sm font-bold hover:bg-orange-700 disabled:opacity-50 flex items-center justify-center gap-2">
-                  {pcGenerando === 'individual' ? <Loader2 className="w-4 h-4 animate-spin" /> : <FileSpreadsheet className="w-4 h-4" />}
-                  {pcGenerando === 'individual' ? 'Generando y guardando...' : 'Generar Excel Anual'}
-                </button>
-              </div>
-
               <div className="border border-blue-200 bg-blue-50/40 rounded-lg p-4">
                 <p className="text-sm font-bold text-slate-900 mb-1">Reporte Mensual con Firma — PDF</p>
-                <p className="text-xs text-slate-500 mb-3">Un solo mes, con folio y partida de firmas (Director, Administrador, Responsable de Mantenimiento). <b>Solo se genera con el mes al 100 %.</b> Se guarda en <span className="font-semibold">Colegio › Año › Mes</span> y, si se vuelve a generar, reemplaza al anterior (un solo PDF por mes).</p>
+                <p className="text-xs text-slate-500 mb-3">Un solo mes, con folio y partida de firmas (Director, Administrador, Responsable de Mantenimiento). <b>Solo se genera con el mes al 100 %.</b> Se guarda en <span className="font-semibold">Colegio › Año › Mes</span>; después súbelo firmado desde la lista de arriba y reemplaza a este (un solo PDF por mes).</p>
                 <div className="mb-3">
                   <label className="block text-xs font-bold text-slate-500 uppercase mb-1">Mes</label>
                   <select value={pcMes} onChange={e => setPcMes(parseInt(e.target.value))}
@@ -1563,13 +1586,27 @@ export default function CalendarioMantenimiento() {
                 </button>
               </div>
 
+              <div className="pt-1">
+                <p className="text-[11px] font-black uppercase tracking-wider text-slate-700">Consulta — solo descarga</p>
+                <p className="text-xs text-slate-500">Para revisar o presentar avances. No se archivan en OneDrive.</p>
+              </div>
+              <div className="border border-slate-200 rounded-lg p-4">
+                <p className="text-sm font-bold text-slate-900 mb-1">Reporte Anual — Excel</p>
+                <p className="text-xs text-slate-500 mb-3">Cuadrícula día por día, agrupada por semana, de un colegio específico. Una pestaña por mes. Se descarga a tu computadora; no se guarda en OneDrive.</p>
+                <button onClick={handleGenerarReporteIndividual} disabled={pcGenerando !== null}
+                  className="w-full px-4 py-2 bg-orange-600 text-white rounded-md text-sm font-bold hover:bg-orange-700 disabled:opacity-50 flex items-center justify-center gap-2">
+                  {pcGenerando === 'individual' ? <Loader2 className="w-4 h-4 animate-spin" /> : <FileSpreadsheet className="w-4 h-4" />}
+                  {pcGenerando === 'individual' ? 'Generando...' : 'Descargar Excel Anual'}
+                </button>
+              </div>
+
               <div className="border border-slate-200 rounded-lg p-4">
                 <p className="text-sm font-bold text-slate-900 mb-1">Reporte General — PDF</p>
-                <p className="text-xs text-slate-500 mb-3">Cumplimiento de los {COLEGIOS.length} colegios, ordenado de menor a mayor avance. Se guarda en <span className="font-semibold">General › Año</span>.</p>
+                <p className="text-xs text-slate-500 mb-3">Cumplimiento de los {COLEGIOS.length} colegios, ordenado de menor a mayor avance. Se descarga a tu computadora; no se guarda en OneDrive.</p>
                 <button onClick={handleGenerarReporteGeneral} disabled={pcGenerando !== null}
                   className="w-full px-4 py-2 bg-slate-900 text-white rounded-md text-sm font-bold hover:bg-slate-800 disabled:opacity-50 flex items-center justify-center gap-2">
                   {pcGenerando === 'general' ? <Loader2 className="w-4 h-4 animate-spin" /> : <FileText className="w-4 h-4" />}
-                  {pcGenerando === 'general' ? 'Generando y guardando...' : 'Generar PDF General'}
+                  {pcGenerando === 'general' ? 'Generando...' : 'Descargar PDF General'}
                 </button>
               </div>
 
