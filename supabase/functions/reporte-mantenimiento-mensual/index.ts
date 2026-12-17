@@ -10,7 +10,8 @@
 //   · Para: administrador del colegio. CC: director, CAR, Gerente, Director
 //     Nacional (titular) — todos del Directorio — más David Pichardo y Mariano
 //     Hernández.
-//   · PDF en OneDrive: Sistema RCMA Doc/Mantenimiento/Reportes Mensuales/{AAAA}/{AAAA-MM}/
+//   · El PDF va solo adjunto al correo; ya NO se guarda en OneDrive (en OneDrive
+//     solo queda el Reporte Mensual con Firma de Protección Civil, sin duplicados).
 //
 // Quién la puede llamar:
 //   · pg_cron, con el encabezado x-matriz-secret (mismo secreto de la Matriz)
@@ -702,7 +703,6 @@ Deno.serve(async (req) => {
         if (body?.prueba === true) {
           await enviarCorreo([ADMIN_EMAIL], [], `[PRUEBA] ${asunto}`, html, { nombre: archivo, bytes: pdf });
         } else {
-          webUrl = await subirOneDrive(`Mantenimiento/Reportes Mensuales/${año}/${periodo}/${archivo}`, pdf).catch(() => '');
           if (!para.length) throw new Error('Sin correo de administrador ni de director en el Directorio');
           await enviarCorreo(para, cc, asunto, html, { nombre: archivo, bytes: pdf });
         }

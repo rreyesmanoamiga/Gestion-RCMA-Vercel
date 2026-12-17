@@ -949,6 +949,32 @@ export default function CalendarioMantenimiento() {
         (data ?? []).map((c: any) => `${c.colegio}|${c.fecha_programada}|${c.actividad_ref}`)
       );
 
+      // El Reporte con Firma es el oficial para Protección Civil: solo se genera
+      // con el mes al 100 % (mismo cálculo que el aviso diario), para que no
+      // queden PDF de meses incompletos.
+      let programadas = 0, hechas = 0;
+      actividadesDe(pcColegio).forEach(act => {
+        calcularFechasEnMes(act, pcAño, pcMes).forEach(f => {
+          programadas++;
+          if (completionsSet.has(`${pcColegio}|${fechaISO(f)}|${actividadRef(act)}`)) hechas++;
+        });
+      });
+      if (programadas === 0 || hechas < programadas) {
+        const avance = programadas ? Math.floor((hechas / programadas) * 100) : 0;
+        toast.error(`${nombreColegioPC(pcColegio)} · ${MESES_PC[pcMes]} ${pcAño} va al ${avance} %`, {
+          description: `Faltan ${programadas - hechas} de ${programadas} actividades. El Reporte con Firma se genera cuando el mes llegue al 100 %.`,
+          duration: 10000,
+        });
+        return;
+      }
+
+      // Si ese mes ya se envió a Protección Civil, confirmar antes de reemplazar el PDF firmado
+      const periodo = `${pcAño}-${String(pcMes + 1).padStart(2, '0')}`;
+      const { data: ctrl } = await supabase.from('pc_reportes_control')
+        .select('enviado_en').eq('colegio', pcColegio).eq('periodo', periodo).maybeSingle();
+      if (ctrl?.enviado_en && !window.confirm(
+        `El reporte de ${nombreColegioPC(pcColegio)} · ${MESES_PC[pcMes]} ${pcAño} ya se marcó como enviado a Protección Civil el ${new Date(ctrl.enviado_en).toLocaleDateString('es-MX')}.\n\n¿Generarlo de nuevo? Se reemplazará el PDF guardado en OneDrive.`)) return;
+
       const colegioDirectorio = findColegio(directorioRowsPC, pcColegio);
       const archivo = await generarReporteIndividualPDFFirma({
         colegio: pcColegio,
@@ -1455,6 +1481,12 @@ export default function CalendarioMantenimiento() {
                                 : <span className="text-red-600 font-bold normal-case">{r.avance} % · atrasado</span>}
                             </p>
                           </div>
+                          {!listo ? (
+                            <span className="text-[11px] font-semibold text-slate-500 text-right shrink-0">
+                              Faltan {Math.max(0, (r.programadas ?? 0) - (r.hechas ?? 0))} actividades<br />
+                              <span className="text-slate-400">PDF al llegar al 100 %</span>
+                            </span>
+                          ) : (<>
                           <button onClick={() => handleGenerarReporteFirma({ colegio: r.colegio, año: a, mes: m - 1 })} disabled={pcGenerando !== null}
                             title="Generar PDF con firma" className="px-2.5 py-1.5 bg-blue-600 text-white rounded-md text-xs font-bold hover:bg-blue-700 disabled:opacity-50 flex items-center gap-1">
                             {pcGenerandoClave === clave ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <FileText className="w-3.5 h-3.5" />}PDF
@@ -1463,6 +1495,7 @@ export default function CalendarioMantenimiento() {
                             className="px-2.5 py-1.5 border border-emerald-300 bg-white text-emerald-700 rounded-md text-xs font-bold hover:bg-emerald-50 flex items-center gap-1">
                             <CheckCircle2 className="w-3.5 h-3.5" />Enviado
                           </button>
+                          </>)}
                         </div>
                       );
                     };
@@ -1513,7 +1546,7 @@ export default function CalendarioMantenimiento() {
 
               <div className="border border-blue-200 bg-blue-50/40 rounded-lg p-4">
                 <p className="text-sm font-bold text-slate-900 mb-1">Reporte Mensual con Firma — PDF</p>
-                <p className="text-xs text-slate-500 mb-3">Un solo mes, con folio y partida de firmas (Director, Administrador, Responsable de Mantenimiento). Se guarda en <span className="font-semibold">Colegio › Año › Mes</span>.</p>
+                <p className="text-xs text-slate-500 mb-3">Un solo mes, con folio y partida de firmas (Director, Administrador, Responsable de Mantenimiento). <b>Solo se genera con el mes al 100 %.</b> Se guarda en <span className="font-semibold">Colegio › Año › Mes</span> y, si se vuelve a generar, reemplaza al anterior (un solo PDF por mes).</p>
                 <div className="mb-3">
                   <label className="block text-xs font-bold text-slate-500 uppercase mb-1">Mes</label>
                   <select value={pcMes} onChange={e => setPcMes(parseInt(e.target.value))}
