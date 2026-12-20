@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import PageHeader from '@/components/shared/PageHeader';
 import { mergeActividadesConCustom, calcularFechasEnMes } from './CalendarioMantenimiento';
+import { useDiasInhabiles, esDiaInhabil } from '@/lib/diasInhabiles';
 import { COLEGIOS, normalizarColegio } from '@/lib/colegios';
 import { useComplianceDocs, esRetraso, type ComplianceDoc } from '@/lib/complianceShared';
 import PresentacionSemanal from '@/components/reports/PresentacionSemanal';
@@ -1611,12 +1612,14 @@ export default function Reports() {
   const { data: rawCompletions_ = [] } = useQuery({
     queryKey: ['maintenance_completions-report', inicioMesReport],
     queryFn: async () => {
-      const { data, error } = await supabase.from('maintenance_completions').select('colegio, actividad_ref')
+      const { data, error } = await supabase.from('maintenance_completions').select('colegio, actividad_ref, fecha_programada')
         .gte('fecha_programada', inicioMesReport).lte('fecha_programada', finMesReport);
       if (error) throw error;
       return data ?? [];
     },
   });
+  // Días inhábiles: no se programan ni cuentan en el % de mantenimiento
+  const { version: verInhabiles } = useDiasInhabiles();
   const { data: rawNoAplica = [] } = useQuery({
     queryKey: ['maintenance_no_aplica-report'],
     queryFn: async () => { const { data, error } = await supabase.from('maintenance_no_aplica').select('colegio, actividad_ref'); if (error) throw error; return data ?? []; },
@@ -1729,12 +1732,13 @@ export default function Reports() {
       let totalInstancias = 0;
       todasActividades.filter(a => !noAplica.has(`${c.colegio}|${ref(a)}`))
         .forEach(act => { totalInstancias += calcularFechasEnMes(act, hoyReport.getFullYear(), hoyReport.getMonth()).length; });
-      const completados = (rawCompletions as { colegio: string; actividad_ref: string }[])
-        .filter(r => r.colegio === c.colegio && !noAplica.has(`${c.colegio}|${r.actividad_ref}`)).length;
+      const completados = (rawCompletions as { colegio: string; actividad_ref: string; fecha_programada?: string }[])
+        .filter(r => r.colegio === c.colegio && !noAplica.has(`${c.colegio}|${r.actividad_ref}`)
+          && !(r.fecha_programada && esDiaInhabil(r.fecha_programada))).length;
       const pct = totalInstancias > 0 ? Math.round((completados / totalInstancias) * 100) : 0;
       return { colegio: c.colegio, territorio: c.territorio, completados, total: totalInstancias, pct };
     });
-  }, [rawCustomMaintenance, rawCompletions, rawNoAplica, filtrarPorAlcance]);
+  }, [rawCustomMaintenance, rawCompletions, rawNoAplica, filtrarPorAlcance, verInhabiles]);
 
   const stats = useMemo((): Stats => ({
     total:       projects.length,

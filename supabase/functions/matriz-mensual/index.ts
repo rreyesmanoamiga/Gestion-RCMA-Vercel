@@ -52,6 +52,10 @@ function todasLasActividades(customRaw: any[]): Actividad[] {
   return [...base, ...custom.filter(a => a.base_id == null)];
 }
 
+/** Días inhábiles (tabla dias_inhabiles): ese día no se programa nada */
+let INHABILES = new Set<string>();
+const isoLocal = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+
 /** Igual que calcularFechasEnMes de CalendarioMantenimiento.tsx */
 function fechasEnMes(act: Actividad, año: number, mes: number): number {
   let n = 0;
@@ -61,7 +65,7 @@ function fechasEnMes(act: Actividad, año: number, mes: number): number {
     const esDomingo = fecha.getDay() === 0;
     if (!(esDomingo && act.frecuenciaDias === 1)) {
       const mostrar = esDomingo ? new Date(fecha.getTime() + 86400000) : fecha;
-      if (mostrar >= inicioMes && mostrar <= finMes) n++;
+      if (mostrar >= inicioMes && mostrar <= finMes && !INHABILES.has(isoLocal(mostrar))) n++;
     }
     fecha = new Date(fecha.getTime() + act.frecuenciaDias * 86400000);
   }
@@ -71,7 +75,7 @@ function fechasEnMes(act: Actividad, año: number, mes: number): number {
 // ─── Datos ───────────────────────────────────────────────────────────────────
 export interface DatosMatriz {
   projects: any[]; checklists: any[]; tickets: any[]; anteproyectos: any[]; solicitudes: any[];
-  minimos: any[]; ticketsMas: any[]; customMaintenance: any[]; completions: { colegio: string; actividad_ref: string }[]; noAplica: { colegio: string; actividad_ref: string }[];
+  minimos: any[]; ticketsMas: any[]; customMaintenance: any[]; completions: { colegio: string; actividad_ref: string; fecha_programada: string }[]; noAplica: { colegio: string; actividad_ref: string }[];
   requisiciones: any[]; planteles: any[]; pagosLev: any[]; reportesLev: any[];
   nexusNotas: any[]; nexusPendientes: any[];
   complianceDocs: any[]; compliancePendientes: any[]; complianceNotas: any[]; complianceSeguimientos: any[];
@@ -101,7 +105,7 @@ async function leerDatos(db: any, año: number, mes: number): Promise<DatosMatri
     todo('projects', '*', desc), Promise.resolve([] as any[]) /* checklists: módulo retirado (nov 2026) */, todo('tickets', '*', desc),
     todo('anteproyectos', '*', desc), todo('solicitudes', '*', desc), Promise.resolve([] as any[]) /* minimos_indispensables: retirado */,
     todo('tickets_mas', '*', desc), todo('custom_maintenance'),
-    todo('maintenance_completions', 'colegio, actividad_ref', undefined, q => q.gte('fecha_programada', ini).lte('fecha_programada', fin)),
+    todo('maintenance_completions', 'colegio, actividad_ref, fecha_programada', undefined, q => q.gte('fecha_programada', ini).lte('fecha_programada', fin)),
     todo('insumos_requisiciones', '*', desc), todo('levantamiento_planteles', '*', ['colegio_nombre', true]),
     todo('levantamiento_pagos'), todo('levantamiento_reportes', '*', ['fecha_reporte', false]),
     todo('nexus_notas', '*', ['updated_at', false]), todo('nexus_pendientes', '*', desc),
@@ -110,6 +114,7 @@ async function leerDatos(db: any, año: number, mes: number): Promise<DatosMatri
     todo('compliance_seguimientos', '*', desc),
   ]);
   const noAplica = await todo('maintenance_no_aplica', 'colegio, actividad_ref');
+  INHABILES = new Set((await todo('dias_inhabiles', 'fecha')).map((r: any) => String(r.fecha).slice(0, 10)));
   return { projects, checklists, tickets, anteproyectos, solicitudes, minimos, ticketsMas, customMaintenance, completions,
     requisiciones, planteles, pagosLev, reportesLev, nexusNotas, nexusPendientes,
     complianceDocs, compliancePendientes, complianceNotas, complianceSeguimientos, noAplica };
@@ -181,7 +186,8 @@ function construirHojas(data: DatosMatriz, año: number, mes: number) {
   const cumplimiento = COLEGIOS.filter(c => c.colegio.startsWith('MA ')).map(c => { // solo colegios
     let totalInstancias = 0;
     acts.filter(a => !na.has(`${c.colegio}|${refDe(a)}`)).forEach(a => { totalInstancias += fechasEnMes(a, año, mes); });
-    const completados = data.completions.filter(r => r.colegio === c.colegio && !na.has(`${c.colegio}|${r.actividad_ref}`)).length;
+    const completados = data.completions.filter(r => r.colegio === c.colegio && !na.has(`${c.colegio}|${r.actividad_ref}`)
+      && !INHABILES.has(String(r.fecha_programada).slice(0, 10))).length;
     const pct = totalInstancias > 0 ? Math.round((completados / totalInstancias) * 100) : 0;
     return { ...c, completados, total: totalInstancias, pct };
   });

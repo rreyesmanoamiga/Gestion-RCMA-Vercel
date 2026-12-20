@@ -90,6 +90,13 @@ async function noAplica(db: any): Promise<Set<string>> {
 }
 
 const iso = (t: number) => new Date(t).toISOString().slice(0, 10);
+/** Días inhábiles (tabla dias_inhabiles): ese día no se programa nada */
+let INHABILES = new Set<string>();
+async function cargarInhabiles(db: any) {
+  const { data, error } = await db.from('dias_inhabiles').select('fecha');
+  if (error) throw error;
+  INHABILES = new Set((data ?? []).map((r: any) => String(r.fecha).slice(0, 10)));
+}
 /** Fechas programadas entre dos días (YYYY-MM-DD): domingo se recorre a lunes; las diarias no corren en domingo */
 function fechas(a: Act, desde: string, hasta: string): string[] {
   const out: string[] = [];
@@ -98,7 +105,7 @@ function fechas(a: Act, desde: string, hasta: string): string[] {
     const domingo = new Date(t).getUTCDay() === 0;
     if (domingo && a.frecuenciaDias === 1) continue;
     const m = domingo ? t + DIA : t;
-    if (m >= ini && m <= fin) out.push(iso(m));
+    if (m >= ini && m <= fin && !INHABILES.has(iso(m))) out.push(iso(m));
   }
   return out;
 }
@@ -132,7 +139,7 @@ function calcular(colegio: string, nombre: string, acts: Act[], comp: { activida
     c.prog += delMes.length; c.hechas += hechas; cats.set(a.categoria, c);
     if (hechas < delMes.length) pend.push({ actividad: a.actividad, categoria: a.categoria, veces: delMes.length - hechas });
   }
-  const hechasA = comp.filter(c => c.fecha_programada >= desde && c.fecha_programada <= finMes).length;
+  const hechasA = comp.filter(c => c.fecha_programada >= desde && c.fecha_programada <= finMes && !INHABILES.has(c.fecha_programada)).length;
   return {
     colegio, nombre, año, mes,
     anual: { prog: progA, hechas: Math.min(hechasA, progA), pct: pct(hechasA, progA), desde, hasta: finMes },
@@ -643,6 +650,7 @@ Deno.serve(async (req) => {
     }
     if (!permitido) return json({ error: 'Sin permiso' }, 403);
 
+    await cargarInhabiles(db);
     if (body?.avisos_pc === true) return json(await avisosPC(db, body?.prueba === true));
 
     // Mes a reportar: el pedido, o el que acaba de cerrar (hora de Monterrey)

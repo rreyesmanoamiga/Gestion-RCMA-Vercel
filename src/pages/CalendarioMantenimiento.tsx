@@ -1,6 +1,6 @@
 import React, { useState, useMemo } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { ChevronLeft, ChevronRight, Calendar, CheckCircle2, Clock, AlertTriangle, Wrench, X, Plus, Trash2, Bell, Mail, UserPlus, Pencil, Lock, Search, ChevronDown, ChevronUp, BellOff, Filter, FileSpreadsheet, Loader2, FileText, Camera, CalendarCheck, ListChecks, Upload } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Calendar, CheckCircle2, Clock, AlertTriangle, Wrench, X, Plus, Trash2, Bell, Mail, UserPlus, Pencil, Lock, Search, ChevronDown, ChevronUp, BellOff, Filter, FileSpreadsheet, Loader2, FileText, Camera, CalendarCheck, ListChecks, Upload, CalendarOff } from 'lucide-react';
 import { supabase } from '@/lib/supabaseClient';
 import { COLEGIOS as TODOS_COLEGIOS } from '@/lib/colegios';
 // El Calendario de Mantenimiento solo lleva colegios (sin clínicas, oficinas ni General)
@@ -18,6 +18,8 @@ import { useDirectorio, getDirector, getAdministrador, findColegio } from '@/lib
 import { useSharePointUpload, subirArchivoOneDrive } from '@/hooks/useSharePointUpload';
 import DetalleCumplimientoColegio, { type InstanciaActividad } from '@/components/calendario/DetalleCumplimientoColegio';
 import AplicabilidadColegios, { useNoAplica } from '@/components/calendario/AplicabilidadColegios';
+import DiasInhabiles from '@/components/calendario/DiasInhabiles';
+import { useDiasInhabiles, esDiaInhabil, motivoInhabil } from '@/lib/diasInhabiles';
 
 // Comprime/redimensiona una foto antes de subirla — clave para que la
 // evidencia obligatoria de mantenimiento no dispare el uso de almacenamiento.
@@ -190,7 +192,8 @@ export function calcularFechasEnMes(act: Actividad, año: number, mes: number): 
       // se omite, no se agrega nada
     } else {
       const fechaMostrar = esDomingo ? new Date(fecha.getTime() + 86400000) : fecha;
-      if (fechaMostrar >= inicioMes && fechaMostrar <= finMes) fechas.push(new Date(fechaMostrar));
+      // Día inhábil (tabla dias_inhabiles): ese día no se programa nada
+      if (fechaMostrar >= inicioMes && fechaMostrar <= finMes && !esDiaInhabil(fechaMostrar)) fechas.push(new Date(fechaMostrar));
     }
     fecha = new Date(fecha.getTime() + act.frecuenciaDias * 86400000);
   }
@@ -206,7 +209,7 @@ function calcularProximasFechas(act: Actividad, cantidad: number = 8): Date[] {
     const esDomingo = fecha.getDay() === 0;
     if (!(esDomingo && act.frecuenciaDias === 1)) {
       const fechaMostrar = esDomingo ? new Date(fecha.getTime() + 86400000) : fecha;
-      if (fechaMostrar >= hoy) resultado.push(new Date(fechaMostrar));
+      if (fechaMostrar >= hoy && !esDiaInhabil(fechaMostrar)) resultado.push(new Date(fechaMostrar));
     }
     fecha = new Date(fecha.getTime() + act.frecuenciaDias * 86400000);
   }
@@ -650,6 +653,9 @@ export default function CalendarioMantenimiento() {
   // Lo que no aplica no se le muestra al colegio ni cuenta en su %.
   const [showAplicabilidad, setShowAplicabilidad] = useState(false);
   const { data: noAplica = [] } = useNoAplica();
+  // Días inhábiles: no se programa nada (calcularFechasEnMes los salta)
+  const { version: verInhabiles } = useDiasInhabiles();
+  const [showDiasInhabiles, setShowDiasInhabiles] = useState(false);
   const noAplicaSet = useMemo(() => new Set(noAplica.map(e => `${e.colegio}|${e.actividad_ref}`)), [noAplica]);
   const aplicaEn = (colegio: string, act: Actividad) => !noAplicaSet.has(`${colegio}|${actividadRef(act)}`);
   const actividadesDe = (colegio: string) => todasActividades.filter(a => aplicaEn(colegio, a));
@@ -758,7 +764,7 @@ export default function CalendarioMantenimiento() {
       });
     });
     return out.sort((a, b) => a.fecha.getTime() - b.fecha.getTime() || a.act.actividad.localeCompare(b.act.actividad));
-  }, [semanaModal, completionsSemana, actividadesVista]);
+  }, [semanaModal, completionsSemana, actividadesVista, verInhabiles]);
   const [marcandoSemana, setMarcandoSemana] = useState(false);
   const marcarSemana = async () => {
     if (!pendientesSemana.length) return;
@@ -792,7 +798,7 @@ export default function CalendarioMantenimiento() {
       });
     });
     return mapa;
-  }, [año, mes, categoriaFiltro, actividadesVista]);
+  }, [año, mes, categoriaFiltro, actividadesVista, verInhabiles]);
 
   const resumen = useMemo(() => {
     let total = 0, limpiar = 0, renovar = 0, revisar = 0;
@@ -814,7 +820,7 @@ export default function CalendarioMantenimiento() {
     let total = 0;
     todasActividades.forEach(act => { total += calcularFechasEnMes(act, año, mes).length; });
     return total;
-  }, [todasActividades, año, mes]);
+  }, [todasActividades, año, mes, verInhabiles]);
   // Lo programado del mes para un colegio (sin lo que no le aplica)
   const instanciasMesDe = (colegio: string) => {
     let total = 0;
@@ -1042,6 +1048,7 @@ export default function CalendarioMantenimiento() {
       const completadasPorColegio = new Map<string, number>();
       (data ?? []).forEach((c: any) => {
         if (noAplicaSet.has(`${c.colegio}|${c.actividad_ref}`)) return; // no aplica: no cuenta
+        if (c.fecha_programada && esDiaInhabil(c.fecha_programada)) return; // día inhábil: no cuenta
         completadasPorColegio.set(c.colegio, (completadasPorColegio.get(c.colegio) ?? 0) + 1);
       });
 
@@ -1197,6 +1204,10 @@ export default function CalendarioMantenimiento() {
                 className="px-4 py-2 rounded-md text-sm font-medium border border-slate-300 text-slate-700 hover:bg-slate-50 transition-colors flex items-center gap-2">
                 <ListChecks className="w-4 h-4" /> Aplica / No aplica
               </button>
+              <button onClick={() => setShowDiasInhabiles(true)}
+                className="px-4 py-2 rounded-md text-sm font-medium border border-slate-300 text-slate-700 hover:bg-slate-50 transition-colors flex items-center gap-2">
+                <CalendarOff className="w-4 h-4" /> Días inhábiles
+              </button>
               <button onClick={() => setShowGestion(true)}
                 className="px-4 py-2 rounded-md text-sm font-medium border border-slate-300 text-slate-700 hover:bg-slate-50 transition-colors">
                 Gestionar
@@ -1257,10 +1268,16 @@ export default function CalendarioMantenimiento() {
               const acts = actividadesPorDia[dia] || [];
               const isHoy = esHoy(dia);
               const isSel = diaSeleccionado === dia;
+              const inhabil = motivoInhabil(new Date(año, mes, dia));
               return (
-                <div key={dia} onClick={() => setDiaSeleccionado(isSel ? null : dia)}
-                  className={`border-b border-r border-slate-100 h-24 p-1.5 cursor-pointer transition-colors overflow-hidden ${isSel ? 'bg-slate-900' : isHoy ? 'bg-blue-50' : 'hover:bg-slate-50'}`}>
+                <div key={dia} onClick={() => setDiaSeleccionado(isSel ? null : dia)} title={inhabil ? `Día inhábil · ${inhabil}` : undefined}
+                  className={`border-b border-r border-slate-100 h-24 p-1.5 cursor-pointer transition-colors overflow-hidden ${isSel ? 'bg-slate-900' : isHoy ? 'bg-blue-50' : inhabil ? 'bg-slate-100/80 hover:bg-slate-100' : 'hover:bg-slate-50'}`}>
                   <span className={`text-xs font-bold block mb-1 w-6 h-6 flex items-center justify-center rounded-full ${isHoy && !isSel ? 'bg-blue-600 text-white' : isSel ? 'bg-white text-slate-900' : 'text-slate-700'}`}>{dia}</span>
+                  {inhabil && (
+                    <div className={`text-[10px] font-semibold px-1 py-0.5 rounded leading-tight line-clamp-2 ${isSel ? 'bg-white/15 text-white' : 'bg-slate-200 text-slate-500'}`}>
+                      <CalendarOff className="inline w-2.5 h-2.5 mr-0.5 -mt-0.5" />Inhábil · {inhabil}
+                    </div>
+                  )}
                   <div className="space-y-0.5">
                     {acts.slice(0, 3).map((act, idx) => (
                       <div key={idx} className="text-[10px] font-medium px-1 py-0.5 rounded truncate"
@@ -1345,7 +1362,7 @@ export default function CalendarioMantenimiento() {
               .filter(c => isAdmin || c.territorio === territorioAlcance)
               .map(c => {
                 const total = instanciasMesDe(c.colegio);
-                const completados = completions.filter(comp => comp.colegio === c.colegio && !noAplicaSet.has(`${c.colegio}|${comp.actividad_ref}`)).length;
+                const completados = completions.filter(comp => comp.colegio === c.colegio && !noAplicaSet.has(`${c.colegio}|${comp.actividad_ref}`) && !esDiaInhabil(comp.fecha_programada)).length;
                 const pct = total > 0 ? Math.round((completados / total) * 100) : 0;
                 return { ...c, completados, total, pct };
               })
@@ -1918,6 +1935,8 @@ export default function CalendarioMantenimiento() {
 
       {/* Modal Gestionar personalizados */}
       {/* Modal Gestionar — todos los mantenimientos */}
+      {showDiasInhabiles && isAdmin && <DiasInhabiles onClose={() => setShowDiasInhabiles(false)} />}
+
       {showAplicabilidad && isAdmin && (
         <AplicabilidadColegios actividades={todasActividades} colegios={COLEGIOS} actividadRef={actividadRef}
           colorCat={colorCat} onClose={() => setShowAplicabilidad(false)} />
